@@ -1,8 +1,9 @@
-// 데이터 모델·병합·GitHub 동기화 테스트 (외부 패키지 없음): node scripts/test.mjs
+// 데이터 모델·병합·계정 동기화·로그인 테스트 (외부 패키지 없음): node scripts/test.mjs
 import assert from 'node:assert/strict';
+import { webcrypto } from 'node:crypto';
 import * as S from '../web/store.js';
-import * as Sync from '../web/sync.js';
-import { encodeQR } from '../web/qr.js';
+import * as Cloud from '../web/cloud.js';
+import { createAuth, parseRedirect, AUTH_KEY } from '../web/auth.js';
 
 let passed = 0;
 const tests = [];
@@ -116,149 +117,308 @@ test('병합: 주간 복기와 설정도 최근 것이 이긴다', () => {
   assert.equal(m.settings.name, '폰');
 });
 
-// ---------- GitHub 동기화 (가짜 GitHub API) ----------
+test('정규화: 서버 키로 쓸 수 없는 id 문자는 바꾸고, 신경 쓴 부분은 항상 같은 순서', () => {
+  const st = S.normalizeState({ sessions: [session({ id: 'a b/c', tags: ['발차기 타이밍', '자유형 호흡'] })], reviews: {}, deleted: { 'x y': 5 } });
+  assert.equal(st.sessions[0].id, 'a_b_c');
+  assert.deepEqual(st.sessions[0].tags, ['자유형 호흡', '발차기 타이밍']);
+  assert.deepEqual(st.deleted, { x_y: 5 });
+});
 
-const TOKEN = 'github_pat_TEST_' + 'x'.repeat(40);
-const cfg = { owner: 'me', repo: 'lanelog-data', token: TOKEN, path: 'lanelog.json' };
+test('병합: 약관 동의도 최근 것이 이긴다', () => {
+  const a = base(), b = base();
+  a.consent = { v: 1, agreedAt: 5, health: false, updatedAt: 5 };
+  b.consent = { v: 1, agreedAt: 5, health: true, updatedAt: 9 };
+  assert.equal(S.mergeStates(a, b).consent.health, true);
+  assert.equal(S.hasConsent(S.blankState().consent), false);
+  assert.equal(S.hasConsent(a.consent), true);
+});
 
-function fakeGitHub({ isPrivate = true } = {}) {
-  const files = new Map();
-  let n = 0;
-  const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+// ---------- 서버 저장 형식 (압축) ----------
+
+const fullSession = () => S.normalizeSession(session({
+  id: 'full', status: '복습 필요', strokes: { free: 300, back: 50, breast: 25, other: 0 }, reps: 20, minutes: 45, rpe: 7,
+  breath: '오른쪽, 3스트로크', sink: '자주 느낌', kick: '두 번', difficulty: '후반에 호흡이 급해짐', memo: '메모 🏊 "따옴표"',
+  tags: ['발차기 타이밍', '자유형 호흡'], symptoms: '', reflection: '다음엔 50m', createdAt: 1764000000000, updatedAt: 1764000000500,
+}));
+
+test('압축: 기록·복기·설정·동의가 그대로 되돌아온다', () => {
+  const samples = [
+    fullSession(),
+    S.normalizeSession(session({ id: 'min', strokes: { free: 0, back: 0, breast: 0, other: 0 }, reps: 0, minutes: 0, updatedAt: 3 })),
+    S.normalizeSession(session({ id: 'sym', symptoms: '어깨 뻐근함', reps: 0, updatedAt: 4 })), // 거리는 있지만 반복 0회
+    S.normalizeSession(session({ id: 'plan', date: '2026-12-31', status: '연습 예정', strokes: { free: 0, back: 0, breast: 0, other: 100 }, updatedAt: 5 })),
+  ];
+  for (const s of samples) {
+    assert.deepEqual(Cloud.unpackSession(s.id, JSON.parse(JSON.stringify(Cloud.packSession(s))), s.updatedAt), s, s.id);
+  }
+  const reviews = [
+    S.normalizeReview({ ...S.blankReview(), changes: '달라짐', summary: '요약', done: true, updatedAt: 9,
+      focus: [{ title: '', memo: '', status: '연습 예정' }, { title: '킥판', memo: '무릎', status: '진행 중' }],
+      assessments: { breath: { value: 'improved', note: '고개' }, sink: { value: 'unverified', note: '' }, kick: { value: 'harder', note: '' } } }),
+    S.normalizeReview({ ...S.blankReview(), updatedAt: 2 }),
+  ];
+  for (const r of reviews) assert.deepEqual(Cloud.unpackReview(JSON.parse(JSON.stringify(Cloud.packReview(r))), r.updatedAt), r);
+  const settings = [
+    S.normalizeSettings({ ...S.defaultSettings(), updatedAt: 3 }),
+    S.normalizeSettings({ name: '수영러', routine: { free: 500, back: 100, breast: 0, other: 25, minutes: 50 }, baseline: { free: '25m', back: '', breast: '' }, updatedAt: 4 }),
+  ];
+  for (const st of settings) assert.deepEqual(Cloud.unpackSettings(Cloud.packSettings(st), st.updatedAt), st);
+  const consent = S.normalizeConsent({ v: 1, agreedAt: 10, health: true, updatedAt: 10 });
+  assert.deepEqual(Cloud.unpackConsent(Cloud.packConsent(consent), 10), consent);
+});
+
+test('압축: 빈 값·기본값은 저장하지 않아 작다', () => {
+  const plain = S.normalizeSession(session({ id: 'p', reps: 10 })); // 250m, 35분, 나머지 기본값
+  const packed = JSON.stringify(Cloud.packSession(plain));
+  assert.equal(packed, '{"d":"2026-11-16","s":[200,50],"m":35,"c":1000}');
+  const full = fullSession();
+  const ratio = JSON.stringify(Cloud.packSession(full)).length / JSON.stringify(full).length;
+  assert.ok(ratio < 0.6, `압축 비율 ${ratio.toFixed(2)}`);
+  assert.equal(JSON.stringify(Cloud.packSettings(S.defaultSettings())), '{}');
+  assert.equal(JSON.stringify(Cloud.packReview(S.blankReview())), '{}');
+});
+
+test('서버 줄 변환: 삭제 표시·복기·설정, 기본값은 보내지 않는다', () => {
+  const st = S.normalizeState({
+    sessions: [session({ id: 'a', updatedAt: 7 })], deleted: { gone: 9 },
+    reviews: { '2026-11-16': { ...S.blankReview(), changes: 'x', updatedAt: 8 } }, settings: S.defaultSettings(),
+  });
+  const e = Cloud.stateToEntries(st);
+  assert.deepEqual([...e.keys()].sort(), ['r:2026-11-16', 's:a', 's:gone']);
+  assert.equal(e.get('s:gone').data, null);
+  const back = Cloud.entriesToState([...e.values()]);
+  assert.equal(S.canonical(back), S.canonical(st));
+});
+
+// ---------- 가짜 Supabase (PostgREST + 행 수준 보안 흉내) ----------
+
+function fakeSupabase() {
+  const rows = new Map(); // `${user}|${key}` → row
+  const tokens = new Map([['tok-me', 'user-me'], ['tok-other', 'user-other']]);
+  let clock = Date.parse('2026-12-01T00:00:00Z'), micro = 0;
+  const stamp = () => { micro += 7; return new Date(clock + Math.floor(micro / 1000)).toISOString().replace('Z', `${String(micro % 1000).padStart(3, '0')}+00:00`); };
+  const json = (body, status = 200) => new Response(body === null ? null : JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  let pushes = 0, pushedRows = 0, rejected = 0;
+  const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+  const unq = v => v.replace(/^"|"$/g, '');
   const handler = async (url, opts = {}) => {
-    const method = opts.method || 'GET';
-    if (opts.headers?.Authorization !== `Bearer ${TOKEN}`) return json({ message: 'Bad credentials' }, 401);
-    const m = new URL(url).pathname.match(/^\/repos\/([^/]+)\/([^/]+)(?:\/contents\/(.+))?$/);
-    if (!m || m[1] !== 'me' || m[2] !== 'lanelog-data') return json({ message: 'Not Found' }, 404);
-    if (!m[3]) return json({ private: isPrivate, full_name: 'me/lanelog-data', html_url: 'https://github.com/me/lanelog-data' });
-    const path = decodeURIComponent(m[3]);
-    const file = files.get(path);
-    if (method === 'GET') {
-      if (!file) return json({ message: 'Not Found' }, 404);
-      return json({ type: 'file', encoding: 'base64', content: file.content.replace(/(.{60})/g, '$1\n'), sha: file.sha });
+    const u = new URL(url);
+    const user = tokens.get((opts.headers?.Authorization || '').replace('Bearer ', ''));
+    if (opts.headers?.apikey !== 'sb_publishable_test') return json({ message: 'Invalid API key' }, 401);
+    if (!user) return json({ message: 'JWT expired' }, 401);
+    if (u.pathname === '/rest/v1/rpc/delete_my_account') {
+      for (const k of [...rows.keys()]) if (k.startsWith(`${user}|`)) rows.delete(k);
+      tokens.forEach((v, t) => v === user && tokens.delete(t));
+      return json(null, 204);
     }
-    if (method === 'PUT') {
+    if (u.pathname !== '/rest/v1/entries') return json({ message: 'not found' }, 404);
+    if ((opts.method || 'GET') === 'GET') {
+      const q = u.searchParams;
+      let list = [...rows.values()].filter(r => r.user_id === user && (!q.get('user_id') || q.get('user_id') === `eq.${r.user_id}`));
+      const or = q.get('or');
+      if (or) {
+        const m = /^\(server_at\.gt\.("[^"]+"),and\(server_at\.eq\.("[^"]+"),key\.gt\.("[^"]+")\)\)$/.exec(or);
+        assert.ok(m, `or 필터 형식: ${or}`);
+        const [at, key] = [unq(m[1]), unq(m[3])];
+        list = list.filter(r => r.server_at > at || (r.server_at === at && r.key > key));
+      }
+      assert.equal(q.get('order'), 'server_at.asc,key.asc');
+      list.sort((a, b) => cmp(a.server_at, b.server_at) || cmp(a.key, b.key));
+      return json(list.slice(0, Number(q.get('limit') || 1e9)).map(({ key, data, updated_at, server_at }) => ({ key, data, updated_at, server_at })));
+    }
+    if (opts.method === 'POST') {
+      assert.equal(u.searchParams.get('on_conflict'), 'user_id,key');
       const body = JSON.parse(opts.body);
-      if (file && body.sha !== file.sha) return json({ message: 'sha mismatch' }, 409);
-      if (!file && body.sha) return json({ message: 'sha given for new file' }, 422);
-      const sha = `sha${++n}`;
-      files.set(path, { content: body.content, sha, message: body.message });
-      return json({ content: { sha } }, file ? 200 : 201);
+      pushes++;
+      for (const r of body) {
+        if (r.user_id !== user) return json({ message: 'new row violates row-level security policy' }, 403);
+        const id = `${user}|${r.key}`, old = rows.get(id);
+        pushedRows++;
+        // 서버 트리거와 같은 규칙: 더 오래된 수정은 무시, 같은 시각이면 삭제가 이긴다
+        if (old && (r.updated_at < old.updated_at || (r.updated_at === old.updated_at && (old.data === null || r.data === old.data)))) { rejected++; continue; }
+        rows.set(id, { ...r, server_at: stamp() });
+      }
+      return json(null, 201);
     }
-    return json({ message: 'Method not allowed' }, 405);
+    return json({ message: 'method' }, 405);
   };
-  const remoteState = () => JSON.parse(Sync.decodeBase64Utf8(files.get('lanelog.json').content)).state;
-  return { handler, files, remoteState };
+  return { handler, rows, tokens, stats: () => ({ pushes, pushedRows, rejected }), tick: ms => { clock += ms; } };
 }
 
-test('base64: 한글 기록이 그대로 오간다', () => {
-  const s = '호흡이 급해졌어요 🏊 — "따옴표" \n 줄바꿈';
-  assert.equal(Sync.decodeBase64Utf8(Sync.encodeBase64Utf8(s)), s);
-  const long = '가'.repeat(100000);
-  assert.equal(Sync.decodeBase64Utf8(Sync.encodeBase64Utf8(long)), long);
+const conn = (sb, over = {}) => ({ url: 'https://test.supabase.co', key: 'sb_publishable_test', token: 'tok-me', userId: 'user-me', fetchImpl: sb.handler, ...over });
+
+test('계정 동기화: 휴대폰과 PC가 같은 기록으로 맞춰진다', async () => {
+  const sb = fakeSupabase();
+  let phone = S.normalizeState({ sessions: [session({ id: 'phone-1', memo: '폰에서', updatedAt: 100 })], reviews: {} });
+  let pc = S.normalizeState({ sessions: [session({ id: 'pc-1', memo: 'PC에서', updatedAt: 200 })], reviews: {} });
+  let mPhone = Cloud.freshMeta('user-me'), mPc = Cloud.freshMeta('user-me');
+  ({ state: phone, meta: mPhone } = await Cloud.syncOnce(conn(sb), phone, mPhone));
+  ({ state: pc, meta: mPc } = await Cloud.syncOnce(conn(sb), pc, mPc));
+  ({ state: phone, meta: mPhone } = await Cloud.syncOnce(conn(sb), phone, mPhone));
+  assert.deepEqual(phone.sessions.map(s => s.id).sort(), ['pc-1', 'phone-1']);
+  assert.equal(S.canonical(phone), S.canonical(pc));
+  assert.equal(phone.sessions.find(s => s.id === 'pc-1').memo, 'PC에서');
 });
 
-test('동기화: 휴대폰과 PC가 같은 기록으로 맞춰진다', async () => {
-  const gh = fakeGitHub();
-  const phone = S.normalizeState({ sessions: [session({ id: 'phone-1', memo: '폰에서 기록', updatedAt: 100 })], reviews: {} });
-  const afterPhone = await Sync.syncOnce(cfg, phone, { device: 'Android', fetchImpl: gh.handler });
-  assert.equal(afterPhone.sessions.length, 1);
-  assert.match(gh.files.get('lanelog.json').message, /Android/);
-
-  const pc = S.normalizeState({ sessions: [session({ id: 'pc-1', memo: 'PC에서 기록', updatedAt: 200 })], reviews: {} });
-  const afterPc = await Sync.syncOnce(cfg, pc, { fetchImpl: gh.handler });
-  assert.deepEqual(afterPc.sessions.map(s => s.id).sort(), ['pc-1', 'phone-1']);
-
-  const phoneAgain = await Sync.syncOnce(cfg, afterPhone, { fetchImpl: gh.handler });
-  assert.equal(S.canonical(phoneAgain), S.canonical(afterPc));
-  assert.equal(S.canonical(gh.remoteState()), S.canonical(afterPc));
+test('계정 동기화: 바뀐 것만 올리고, 바뀐 것이 없으면 아무것도 올리지 않는다', async () => {
+  const sb = fakeSupabase();
+  const many = S.normalizeState({ sessions: Array.from({ length: 30 }, (_, i) => session({ id: `s${i}`, updatedAt: 10 + i })), reviews: {} });
+  let { state, meta } = await Cloud.syncOnce(conn(sb), many, null);
+  assert.equal(sb.stats().pushedRows, 30);
+  ({ state, meta } = await Cloud.syncOnce(conn(sb), state, meta));
+  assert.equal(sb.stats().pushedRows, 30, '두 번째에는 올릴 것 없음');
+  const edited = structuredClone(state);
+  edited.sessions.find(s => s.id === 's3').memo = '수정';
+  edited.sessions.find(s => s.id === 's3').updatedAt = 999;
+  const r = await Cloud.syncOnce(conn(sb), S.normalizeState(edited), meta);
+  assert.equal(r.pushed, 1);
+  assert.equal(sb.stats().pushedRows, 31);
 });
 
-test('동기화: 바뀐 것이 없으면 다시 쓰지 않는다', async () => {
-  const gh = fakeGitHub();
-  const st = S.normalizeState({ sessions: [session({ id: 'a', updatedAt: 1 })], reviews: {} });
-  await Sync.syncOnce(cfg, st, { fetchImpl: gh.handler });
-  const sha = gh.files.get('lanelog.json').sha;
-  await Sync.syncOnce(cfg, st, { fetchImpl: gh.handler });
-  assert.equal(gh.files.get('lanelog.json').sha, sha);
-});
-
-test('동기화: 삭제가 다른 기기에도 반영된다', async () => {
-  const gh = fakeGitHub();
+test('계정 동기화: 삭제가 다른 기기에 퍼지고, 오래된 수정은 서버가 무시한다', async () => {
+  const sb = fakeSupabase();
   const both = S.normalizeState({ sessions: [session({ id: 'a', updatedAt: 1 }), session({ id: 'b', updatedAt: 1 })], reviews: {} });
-  await Sync.syncOnce(cfg, both, { fetchImpl: gh.handler });
-  const phone = S.normalizeState({ ...both, sessions: both.sessions.filter(s => s.id !== 'a'), deleted: { a: 50 } });
-  await Sync.syncOnce(cfg, phone, { fetchImpl: gh.handler });
-  const pc = await Sync.syncOnce(cfg, both, { fetchImpl: gh.handler });
-  assert.deepEqual(pc.sessions.map(s => s.id), ['b']);
+  let pc = await Cloud.syncOnce(conn(sb), both, null);
+  const phoneState = S.normalizeState({ ...both, sessions: both.sessions.filter(s => s.id !== 'a'), deleted: { a: 50 } });
+  await Cloud.syncOnce(conn(sb), phoneState, null);
+  pc = await Cloud.syncOnce(conn(sb), pc.state, pc.meta);
+  assert.deepEqual(pc.state.sessions.map(s => s.id), ['b']);
+  // 오래 꺼져 있던 기기가 예전 버전을 올려도 서버의 최신 줄은 그대로
+  const stale = S.normalizeState({ sessions: [session({ id: 'b', memo: '옛날', updatedAt: 0.5 }), session({ id: 'a', updatedAt: 1 })], reviews: {} });
+  const r = await Cloud.syncOnce(conn(sb), stale, null);
+  assert.deepEqual(r.state.sessions.map(s => s.id), ['b'], '받은 삭제 표시가 이긴다');
+  assert.equal(sb.rows.get('user-me|s:a').data, null);
 });
 
-test('동기화: 두 기기가 동시에 저장해도 둘 다 남는다 (충돌 후 재시도)', async () => {
-  const gh = fakeGitHub();
-  await Sync.syncOnce(cfg, base(), { fetchImpl: gh.handler });
-  let injected = false;
-  const racing = async (url, opts = {}) => {
-    if ((opts.method || 'GET') === 'PUT' && !injected) {
-      injected = true; // 이 기기가 쓰기 직전에 다른 기기가 먼저 저장
-      await Sync.syncOnce(cfg, S.normalizeState({ sessions: [session({ id: 'other', updatedAt: 7 })], reviews: {} }), { fetchImpl: gh.handler });
+test('계정 동기화: 약관 동의 전에는 받기만 하고 올리지 않는다', async () => {
+  const sb = fakeSupabase();
+  const local = S.normalizeState({ sessions: [session({ id: 'x', updatedAt: 5 })], reviews: {} });
+  const r = await Cloud.syncOnce(conn(sb), local, null, { push: false });
+  assert.equal(r.pushed, 0);
+  assert.equal(sb.rows.size, 0);
+  assert.equal(Cloud.pendingEntries(r.state, r.meta).length, 1);
+});
+
+test('계정 동기화: 1000줄이 넘어도 나눠서 모두 받는다', async () => {
+  const sb = fakeSupabase();
+  const big = S.normalizeState({ sessions: Array.from({ length: 2345 }, (_, i) => session({ id: `n${i}`, date: S.addDays('2020-01-01', i % 2000), updatedAt: 5 + i })), reviews: {} });
+  await Cloud.syncOnce(conn(sb), big, null);
+  const fresh = await Cloud.syncOnce(conn(sb), S.blankState(), null);
+  assert.equal(fresh.state.sessions.length, 2345);
+  assert.equal(fresh.pulled, 2345);
+  const again = await Cloud.syncOnce(conn(sb), fresh.state, fresh.meta);
+  assert.equal(again.pulled, 0, '커서 이후에 바뀐 것만 받는다');
+  const week = await Cloud.syncOnce(conn(sb), again.state, again.meta, { now: () => Date.now() + 8 * 86400000 });
+  assert.equal(week.pulled, 2345, '일주일에 한 번은 처음부터 다시 확인');
+});
+
+test('계정 동기화: 다른 사람의 기록은 보이지 않는다', async () => {
+  const sb = fakeSupabase();
+  await Cloud.syncOnce(conn(sb), S.normalizeState({ sessions: [session({ id: 'mine', updatedAt: 1 })], reviews: {} }), null);
+  const other = await Cloud.syncOnce(conn(sb, { token: 'tok-other', userId: 'user-other' }), S.blankState(), null);
+  assert.equal(other.state.sessions.length, 0);
+  await assert.rejects(Cloud.syncOnce(conn(sb, { token: 'tok-other' }), S.normalizeState({ sessions: [session({ id: 'z', updatedAt: 1 })], reviews: {} }), null), e => e.code === 'permission');
+});
+
+test('계정 동기화: 오류를 알아듣게 알려준다', async () => {
+  const sb = fakeSupabase();
+  await assert.rejects(Cloud.syncOnce(conn(sb, { token: 'expired' }), base(), null), e => e.code === 'auth');
+  await assert.rejects(Cloud.syncOnce(conn(sb, { fetchImpl: async () => { throw new TypeError('Failed to fetch'); } }), base(), null), e => e.code === 'offline');
+  await assert.rejects(Cloud.syncOnce(conn(sb, { fetchImpl: async () => new Response('{"message":"boom"}', { status: 500 }) }), base(), null), e => e.code === 'http' && /500/.test(e.message));
+});
+
+test('회원 탈퇴: 서버의 기록이 모두 지워진다', async () => {
+  const sb = fakeSupabase();
+  await Cloud.syncOnce(conn(sb), S.normalizeState({ sessions: [session({ id: 'm', updatedAt: 1 })], reviews: {} }), null);
+  await Cloud.syncOnce(conn(sb, { token: 'tok-other', userId: 'user-other' }), S.normalizeState({ sessions: [session({ id: 'o', updatedAt: 1 })], reviews: {} }), null);
+  await Cloud.deleteAccount(conn(sb));
+  assert.deepEqual([...sb.rows.keys()], ['user-other|s:o']);
+});
+
+test('동기화 상태: 다른 계정의 상태는 쓰지 않는다', () => {
+  const mem = new Map();
+  const storage = { getItem: k => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v), removeItem: k => mem.delete(k) };
+  Cloud.saveMeta({ ...Cloud.freshMeta('a'), known: { 's:x': 5 } }, storage);
+  assert.equal(Cloud.loadMeta(storage, 'a').known['s:x'], 5);
+  assert.deepEqual(Cloud.loadMeta(storage, 'b').known, {});
+});
+
+// ---------- 로그인 (가짜 Supabase Auth) ----------
+
+function fakeAuthServer(clock = Date.now) {
+  const codes = new Map();
+  let refreshCount = 0, rotated = new Set();
+  const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const user = { id: 'user-me', email: 'me@example.com', app_metadata: { provider: 'kakao' }, user_metadata: { full_name: '수영러', avatar_url: 'https://x/y.png' } };
+  const tokenBody = n => ({ access_token: `at-${n}`, refresh_token: `rt-${n}`, expires_in: 3600, expires_at: Math.floor(clock() / 1000) + 3600, token_type: 'bearer', user });
+  const handler = async (url, opts = {}) => {
+    const u = new URL(url);
+    if (opts.headers?.apikey !== 'sb_publishable_test') return json({ msg: 'no api key' }, 401);
+    const body = opts.body ? JSON.parse(opts.body) : {};
+    if (u.pathname === '/auth/v1/token' && u.searchParams.get('grant_type') === 'pkce') {
+      const c = codes.get(body.auth_code);
+      if (!c) return json({ error: 'invalid_grant' }, 400);
+      const digest = Buffer.from(await webcrypto.subtle.digest('SHA-256', new TextEncoder().encode(body.code_verifier))).toString('base64url');
+      if (digest !== c) return json({ error: 'invalid_grant', error_description: 'code challenge does not match' }, 400);
+      codes.delete(body.auth_code);
+      return json(tokenBody(0));
     }
-    return gh.handler(url, opts);
+    if (u.pathname === '/auth/v1/token' && u.searchParams.get('grant_type') === 'refresh_token') {
+      if (rotated.has(body.refresh_token) || !/^rt-/.test(body.refresh_token)) return json({ error: 'invalid_grant', error_description: 'Invalid Refresh Token: Already Used' }, 400);
+      rotated.add(body.refresh_token);
+      return json(tokenBody(++refreshCount));
+    }
+    if (u.pathname === '/auth/v1/logout') return new Response(null, { status: 204 });
+    return json({ msg: 'not found' }, 404);
   };
-  const mine = S.normalizeState({ sessions: [session({ id: 'mine', updatedAt: 8 })], reviews: {} });
-  const merged = await Sync.syncOnce(cfg, mine, { fetchImpl: racing });
-  assert.deepEqual(merged.sessions.map(s => s.id).sort(), ['mine', 'other']);
-  assert.deepEqual(gh.remoteState().sessions.map(s => s.id).sort(), ['mine', 'other']);
+  return { handler, codes, refreshes: () => refreshCount };
+}
+
+const memStorage = () => {
+  const mem = new Map();
+  return { mem, getItem: k => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, String(v)), removeItem: k => mem.delete(k) };
+};
+
+test('로그인: PKCE로 로그인하고, 만료가 가까우면 토큰을 갱신한다', async () => {
+  let now = Date.now();
+  const srv = fakeAuthServer(() => now);
+  const storage = memStorage();
+  const auth = createAuth({ url: 'https://test.supabase.co', key: 'sb_publishable_test', storage, fetchImpl: srv.handler, cryptoImpl: webcrypto, now: () => now });
+  const link = new URL(await auth.loginUrl('kakao', 'https://me.github.io/lanelog/'));
+  assert.equal(link.pathname, '/auth/v1/authorize');
+  assert.equal(link.searchParams.get('provider'), 'kakao');
+  assert.equal(link.searchParams.get('redirect_to'), 'https://me.github.io/lanelog/');
+  assert.equal(link.searchParams.get('code_challenge_method'), 's256');
+  srv.codes.set('code-1', link.searchParams.get('code_challenge')); // 카카오 로그인 후 서버가 발급한 코드
+  const s = await auth.finishLogin('code-1');
+  assert.deepEqual(s.user, { id: 'user-me', name: '수영러', email: 'me@example.com', provider: 'kakao' });
+  assert.equal(auth.load().access_token, 'at-0');
+  assert.equal(await auth.getAccessToken(), 'at-0');
+  now += 3590 * 1000; // 만료 10초 전
+  assert.equal(await auth.getAccessToken(), 'at-1');
+  assert.equal(await auth.getAccessToken(), 'at-1', '새 토큰은 그대로 쓴다');
+  assert.equal(await auth.getAccessToken({ force: true }), 'at-2', '서버가 거절하면 강제로 갱신');
+  await assert.rejects(auth.finishLogin('code-1'), e => e.code === 'verifier', '같은 코드를 두 번 쓰지 못한다');
+  await auth.signOut();
+  assert.equal(storage.getItem(AUTH_KEY), null);
 });
 
-test('동기화: 토큰·저장소 오류를 알아듣게 알려준다', async () => {
-  const gh = fakeGitHub();
-  await assert.rejects(Sync.syncOnce({ ...cfg, token: 'github_pat_wrong_' + 'y'.repeat(30) }, base(), { fetchImpl: gh.handler }), e => e.code === 'auth');
-  await assert.rejects(Sync.syncOnce({ ...cfg, repo: 'nope' }, base(), { fetchImpl: gh.handler }), e => e.code === 'notfound');
-  await assert.rejects(Sync.syncOnce(cfg, base(), { fetchImpl: async () => { throw new TypeError('Failed to fetch'); } }), e => e.code === 'offline');
-  assert.equal((await Sync.checkRepo(cfg, { fetchImpl: fakeGitHub({ isPrivate: false }).handler })).isPrivate, false);
+test('로그인: 갱신 토큰이 무효면 로그아웃 상태로', async () => {
+  const srv = fakeAuthServer();
+  const storage = memStorage();
+  storage.setItem(AUTH_KEY, JSON.stringify({ access_token: 'old', refresh_token: 'revoked', expires_at: 1, user: { id: 'user-me' } }));
+  const auth = createAuth({ url: 'https://test.supabase.co', key: 'sb_publishable_test', storage, fetchImpl: srv.handler, cryptoImpl: webcrypto });
+  await assert.rejects(auth.getAccessToken(), e => e.code === 'expired');
+  assert.equal(auth.load(), null);
+  const offline = createAuth({ url: 'https://x', key: 'k', storage: memStorage(), fetchImpl: async () => { throw new TypeError('x'); }, cryptoImpl: webcrypto });
+  await assert.rejects(offline.getAccessToken(), e => e.code === 'signed-out');
 });
 
-test('동기화: 손상된 원격 파일은 덮어쓰지 않는다', async () => {
-  const gh = fakeGitHub();
-  gh.files.set('lanelog.json', { content: Sync.encodeBase64Utf8('{not json'), sha: 'bad' });
-  await assert.rejects(Sync.syncOnce(cfg, base(), { fetchImpl: gh.handler }), e => e.code === 'corrupt');
-  assert.equal(gh.files.get('lanelog.json').sha, 'bad');
-});
-
-test('연결 설정: 입력값 정리와 검증', () => {
-  const c = Sync.cleanConfig({ owner: ' https://github.com/me ', repo: ' lanelog-data ', token: ` ${TOKEN} ` });
-  assert.equal(c.owner, 'me');
-  assert.equal(c.token, TOKEN);
-  assert.equal(Sync.validateConfig(c), '');
-  assert.match(Sync.validateConfig({ ...c, token: 'abc' }), /github_pat_/);
-  assert.match(Sync.validateConfig({ ...c, owner: 'bad id!' }), /아이디/);
-});
-
-test('다른 기기 연결 링크: 만들고 다시 읽는다', () => {
-  const link = Sync.makeConnectLink('https://me.github.io/lanelog/', cfg);
-  assert.ok(link.startsWith('https://me.github.io/lanelog/#connect='));
-  assert.deepEqual(Sync.parseConnectHash(new URL(link).hash), cfg);
-  const custom = Sync.makeConnectLink('https://x/', { ...cfg, path: 'data/swim.json' });
-  assert.equal(Sync.parseConnectHash(new URL(custom).hash).path, 'data/swim.json');
-  assert.equal(Sync.parseConnectHash('#/home'), null);
-  assert.equal(Sync.parseConnectHash('#connect=a,b,notatoken'), null);
-});
-
-test('QR: 연결 링크 크기에 맞는 버전을 고른다', () => {
-  const link = Sync.makeConnectLink('https://my-github-id.github.io/lanelog/', { ...cfg, token: 'github_pat_' + 'A'.repeat(82) });
-  const { size, version, modules } = encodeQR(link, 'M');
-  assert.equal(size, version * 4 + 17);
-  assert.ok(version >= 8 && version <= 12, `version ${version}`);
-  assert.equal(modules.length, size);
-  // 세 모서리의 위치 찾기 패턴
-  for (const [x, y] of [[0, 0], [size - 7, 0], [0, size - 7]]) {
-    assert.ok(modules[y][x] && modules[y + 6][x + 6] && !modules[y + 1][x + 1] && modules[y + 3][x + 3]);
-  }
-});
-
-test('기기 이름', () => {
-  assert.equal(Sync.deviceLabel('Mozilla/5.0 (Linux; Android 14; SM-S918N)'), 'Android');
-  assert.equal(Sync.deviceLabel('Mozilla/5.0 (Windows NT 10.0; Win64; x64)'), 'Windows');
+test('로그인: 돌아온 주소 읽기', () => {
+  assert.deepEqual(parseRedirect('?code=abc'), { code: 'abc' });
+  assert.equal(parseRedirect('', '#/home'), null);
+  assert.match(parseRedirect('?error=access_denied&error_description=User%20cancelled').error, /취소/);
+  assert.match(parseRedirect('', '#error=server_error&error_description=Unable+to+exchange').error, /Unable to exchange/);
 });
 
 for (const [name, fn] of tests) {

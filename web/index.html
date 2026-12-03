@@ -4,7 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>레인로그 · 나의 수영 기록</title>
-<meta name="description" content="수영 연습을 기록하고 한 주를 돌아보는 나만의 수영 노트. 휴대폰과 PC에서 함께 써요.">
+<meta name="description" content="수영 끝나고 1분, 한 레인씩 쌓이는 기록. 거리와 물속에서 느낀 점을 남기고 한 주를 돌아보는 수영 노트예요. 휴대폰과 PC에서 함께 써요.">
+<meta property="og:title" content="레인로그 · 나의 수영 기록">
+<meta property="og:description" content="수영 끝나고 1분, 한 레인씩 쌓이는 기록">
+<meta property="og:type" content="website">
+<meta property="og:image" content="./icons/icon-512.png">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#f2f6f4" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0e1a1a" media="(prefers-color-scheme: dark)">
@@ -17,7 +21,8 @@
 <link rel="stylesheet" href="./style.css">
 <script type="module" src="./app.js"></script>
 </head>
-<body data-view="home">
+<body data-mode="landing" data-view="home">
+<div id="landing"></div>
 <nav class="nav" id="nav" aria-label="주 메뉴"></nav>
 <div class="page">
   <header class="appbar">
@@ -29,5 +34,6 @@
 <button type="button" class="fab" id="fab" aria-label="연습 기록하기"></button>
 <dialog id="sheet" class="sheet" tabindex="-1"></dialog>
 <div id="snackbar" role="status" aria-live="polite"></div>
+<div id="tour" popover="manual"></div>
 </body>
 </html>

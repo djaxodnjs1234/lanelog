@@ -2,7 +2,8 @@
 // 배포할 때 __BUILD__ 가 커밋 해시로 바뀌어 새 버전이 설치된다.
 const CACHE = 'lanelog-__BUILD__';
 const ASSETS = [
-  './', './index.html', './style.css', './app.js', './store.js', './sync.js', './qr.js', './manifest.webmanifest',
+  './', './index.html', './style.css', './app.js', './store.js', './cloud.js', './auth.js', './config.js', './manifest.webmanifest',
+  './privacy.html', './terms.html',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/maskable-512.png',
   './icons/shortcut-new-96.png', './icons/shortcut-week-96.png',
 ];
@@ -23,9 +24,11 @@ self.addEventListener('fetch', event => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  if (url.origin !== self.location.origin) return; // GitHub API 등 외부 요청은 그대로 보낸다
+  if (url.origin !== self.location.origin) return; // 로그인·동기화 서버(Supabase) 요청은 그대로 보낸다
   if (req.mode === 'navigate') {
-    event.respondWith(caches.match('./index.html').then(hit => hit || fetch(req)));
+    // 약관·방침 같은 별도 문서는 그 파일을, 나머지(로그인 후 돌아온 주소 포함)는 앱 화면을 연다
+    const doc = /\.html$/.test(url.pathname) && !url.pathname.endsWith('/index.html');
+    event.respondWith(caches.match(doc ? req : './index.html', { ignoreSearch: true }).then(hit => hit || fetch(req)));
     return;
   }
   event.respondWith(caches.match(req, { ignoreSearch: true }).then(hit => hit || fetch(req)));

@@ -1,10 +1,12 @@
 // 레인로그 화면 — 모바일(안드로이드) 우선
 import * as S from './store.js';
-import * as Sync from './sync.js';
-import { qrSVG } from './qr.js';
+import * as Cloud from './cloud.js';
+import { createAuth, parseRedirect, AUTH_KEY, PROVIDERS } from './auth.js';
+import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 const BUILD = '__BUILD__';
+const isLocalhost = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
 
 // ---------- 저장 공간 (사생활 보호 모드처럼 막혀 있으면 메모리로 대체) ----------
 let storageVolatile = false;
@@ -21,22 +23,41 @@ const storage = (() => {
   }
 })();
 
+// 예전 GitHub 동기화 설정(토큰 포함)은 더 이상 쓰지 않으므로 기기에서 지운다
+for (const k of ['lanelog:sync', 'lanelog:last-sync']) storage.removeItem(k);
+
+// ---------- 서버 연결 (개발할 때만 이 기기 설정으로 바꿀 수 있다) ----------
+const cloud = (() => {
+  if (isLocalhost) {
+    try {
+      const dev = JSON.parse(storage.getItem('lanelog:dev-supabase') || 'null');
+      if (dev?.url && dev?.key) return dev;
+    } catch { /* 무시 */ }
+  }
+  return { url: SUPABASE_URL, key: SUPABASE_KEY };
+})();
+const auth = cloud.url && cloud.key ? createAuth({ url: cloud.url, key: cloud.key, storage }) : null;
+
 // ---------- 상태 ----------
+let session = auth?.load() || null;
 let state = S.loadLocal(storage);
-let demoBackup = null;
+let mode = 'landing'; // 'landing'(로그인 전 소개 화면) | 'app'
+let demoBackup = null; // 예시 화면을 보는 동안 원래 기록을 잠시 보관
 let view = 'home';
 let lastRenderedView = '';
 let weekOffset = 0;
 let search = '', filterStatus = '', filterTag = '';
 let sheet = null;
 let sheetClosing = false;
+let ignoreNextPop = null; // 조용히 걷어 내는 뒤로 가기 (popstate 한 번 무시)
 let pendingRender = false;
 let mainStale = false;
-let syncConfig = Sync.loadSyncConfig(storage);
-let syncState = { status: 'idle', message: '', lastSyncedAt: Number(storage.getItem('lanelog:last-sync')) || 0 };
+let cloudMeta = null;
+let syncState = { status: 'idle', message: '', lastSyncedAt: 0 };
+let claimedCount = 0;
 let installPrompt = null;
-let pendingConnect = null;
 let currentDay = S.today();
+let tour = null;
 
 // ---------- 유틸 ----------
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -80,8 +101,6 @@ const ICONS = {
   note: 'M6 3h12v18H6zM9 8h6M9 12h6M9 16h3',
   trash: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3',
   external: 'M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5',
-  copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
-  qr: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2zM18 14h2M14 18h2',
   phone: 'M8 2.5h8a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2zM11 18.5h2',
   user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20.5a7.5 7.5 0 0 1 15 0',
   cloud: 'M7 19h10.5a4.5 4.5 0 0 0 .6-8.96A6.5 6.5 0 0 0 5.6 10.1 4.5 4.5 0 0 0 7 19z',
@@ -89,6 +108,9 @@ const ICONS = {
   cloudOff: 'M3 3l18 18M9 6.3A6.5 6.5 0 0 1 18.1 10a4.5 4.5 0 0 1 2.4 7.6M16.5 19H7a4.5 4.5 0 0 1-1.4-8.9 6.5 6.5 0 0 1 .5-1.6',
   cloudAlert: 'M7 19h10.5a4.5 4.5 0 0 0 .6-8.96A6.5 6.5 0 0 0 5.6 10.1 4.5 4.5 0 0 0 7 19zM12 11v3.5M12 16.8h.01',
   sync: 'M20 12a8 8 0 0 0-14.3-4.9M4 4v4h4M4 12a8 8 0 0 0 14.3 4.9M20 20v-4h-4',
+  play: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM10 8.5v7l5.5-3.5z',
+  logout: 'M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M10 16l-4-4 4-4M6 12h10',
+  shield: 'M12 3l8 3v6c0 4.6-3.4 8.4-8 9-4.6-.6-8-4.4-8-9V6zM9 12l2.2 2.2L15.5 10',
 };
 const icon = (name, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name] || ICONS.wave}"/></svg>`;
 const BRAND_MARK = '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 12.5q3-3.5 6 0t6 0 6 0 6 0M4 20.5q3-3.5 6 0t6 0 6 0 6 0"/></svg>';
@@ -118,6 +140,21 @@ function newSessionFor(date) {
   const s = S.newSession(date);
   if (date > S.today()) s.status = '연습 예정';
   return s;
+}
+
+const symptomsAllowed = () => !!demoBackup || state.consent.health;
+const isWide = () => matchMedia('(min-width: 900px)').matches;
+const frame = () => new Promise(r => requestAnimationFrame(() => r()));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const initial = name => [...(name || '레')][0].toUpperCase();
+
+const KAKAO_SYMBOL = '<svg class="login-logo" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 3.3c-5.4 0-9.8 3.4-9.8 7.6 0 2.7 1.8 5.1 4.5 6.4l-1 3.6c-.1.3.3.6.6.4l4.3-2.8c.5.1.9.1 1.4.1 5.4 0 9.8-3.4 9.8-7.6S17.4 3.3 12 3.3z"/></svg>';
+const GOOGLE_G = '<svg class="login-logo" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>';
+
+function loginButtons({ note = true } = {}) {
+  return `<button type="button" class="btn lg block login kakao" data-login="kakao">${KAKAO_SYMBOL}<span>카카오로 시작하기</span></button>
+    <button type="button" class="btn lg block login google" data-login="google">${GOOGLE_G}<span>Google로 시작하기</span></button>
+    ${note ? '<p class="hint center">처음이면 바로 가입돼요. 비밀번호는 만들지 않아요.</p>' : ''}`;
 }
 
 // ---------- 저장 ----------
@@ -162,6 +199,9 @@ function render() {
   pendingRender = false;
   mainStale = false;
   currentDay = S.today();
+  document.body.dataset.mode = mode;
+  if (mode === 'landing') { renderLanding(); return; }
+  $('#landing').innerHTML = '';
   document.body.dataset.view = view;
   $('#title').innerHTML = view === 'home'
     ? `<span class="brand"><span class="brand-mark">${BRAND_MARK}</span>레인로그</span>`
@@ -181,16 +221,87 @@ function render() {
 
 /** 입력 중이거나 시트가 열려 있으면 다시 그리기를 미룬다. */
 function softRender() {
-  if (sheet || isTypingInMain()) { pendingRender = true; return; }
+  if (sheet || isTypingInMain() || tour) { pendingRender = true; return; }
   render();
 }
 
 function demoBanner() {
-  return demoBackup
-    ? `<div class="demo-banner">${icon('info')}<span class="grow">예시 화면이에요. 여기서 바꾼 내용은 저장되지 않아요.</span><button class="btn small" data-action="demo-exit">닫기</button></div>`
-    : '';
+  if (!demoBackup) return '';
+  return session
+    ? `<div class="demo-banner">${icon('info')}<span class="grow">예시 화면이에요. 바꾼 내용은 저장되지 않아요.</span><button class="btn small" data-action="demo-exit">내 기록으로</button></div>`
+    : `<div class="demo-banner">${icon('info')}<span class="grow">예시 기록으로 둘러보는 중이에요. 마음껏 눌러 보세요.</span><button class="btn small primary" data-action="login-sheet">시작하기</button><button class="icon-btn small" data-action="demo-exit" aria-label="둘러보기 끝내기">${icon('close')}</button></div>`;
 }
 
+// ---------- 소개 화면 (로그인 전) ----------
+
+function renderLanding() {
+  const local = state.sessions.length;
+  $('#landing').innerHTML = `<div class="landing">
+    <header class="landing-top"><span class="brand"><span class="brand-mark">${BRAND_MARK}</span>레인로그</span></header>
+    <div class="landing-grid">
+      <section class="hero">
+        <h1>수영 끝나고 1분,<br>한 레인씩 쌓이는 기록</h1>
+        <p class="hero-sub">거리와 물속에서 느낀 점을 남기고, 주말엔 한 주를 돌아보며 다음 주 연습을 정해요.</p>
+        <div class="login-buttons">${loginButtons()}</div>
+        ${local ? `<div class="notice">${icon('phone')}<p>이 기기에 기록 <b>${local}개</b>가 있어요. 로그인하면 계정에 함께 저장돼요.</p></div>` : ''}
+        <button type="button" class="btn tonal lg block tour-btn" data-action="tour">${icon('play')}가입 전에 둘러보기</button>
+        <p class="hint center">예시 기록으로 사용법을 1분 만에 보여 드려요.</p>
+      </section>
+      <section class="preview" aria-hidden="true" inert>${previewHTML()}</section>
+    </div>
+    <section class="features" aria-label="레인로그로 할 수 있는 것">
+      ${[
+        ['clock', '수영 끝나고 1분 기록', '영법별 거리는 버튼으로, 평소 루틴은 한 번에 채워요. 호흡·다리·발차기처럼 물속에서 느낀 점도 짧게 남겨요.'],
+        ['calendar', '주간 복기', '지난주와 거리·횟수를 비교하고, 다음 주에 집중할 연습을 정하면 홈 화면에 띄워 줘요.'],
+        ['cloud', '휴대폰과 PC 어디서나', '같은 계정으로 로그인하면 기록이 자동으로 맞춰져요. 수영장에서 인터넷이 안 돼도 기록돼요.'],
+      ].map(([ic, t, d]) => `<div class="feature"><span class="soft-icon">${icon(ic)}</span><div><strong>${t}</strong><p>${d}</p></div></div>`).join('')}
+    </section>
+    <footer class="landing-foot"><a href="./terms.html">이용약관</a><span aria-hidden="true">·</span><a href="./privacy.html"><b>개인정보처리방침</b></a><p>레인로그 ${APP_VERSION}</p></footer>
+  </div>`;
+}
+
+/** 소개 화면의 미리보기: 예시 기록으로 홈 화면 카드 두 개를 그린다 */
+function previewHTML() {
+  const real = state;
+  state = demoState();
+  try {
+    const ws = S.startOfWeek(S.today());
+    const a = S.totals(S.sessionsInWeek(state, ws)), b = S.totals(S.sessionsInWeek(state, S.addDays(ws, -7)));
+    return `<div class="preview-frame"><div class="preview-screen">${weekCard(ws, a, b)}${focusCard(ws)}</div></div>`;
+  } finally {
+    state = real;
+  }
+}
+
+function showSplash(message) {
+  document.body.dataset.mode = 'landing';
+  $('#landing').innerHTML = `<div class="splash"><span class="brand-mark big">${BRAND_MARK}</span><p>${esc(message)}</p></div>`;
+}
+
+function openLoginSheet() {
+  openSheet('login', `<div class="sheet-wrap">
+    <header class="sheet-bar"><button type="button" class="icon-btn" data-action="close-sheet" aria-label="닫기">${icon('close')}</button><h2>레인로그 시작하기</h2><span class="bar-spacer"></span></header>
+    <div class="sheet-body">
+      <p class="lead">카카오나 Google 계정으로 바로 시작해요. 기록이 계정에 저장돼서 휴대폰과 PC에서 함께 볼 수 있어요.</p>
+      <div class="login-buttons">${loginButtons()}</div>
+    </div></div>`);
+}
+
+async function login(provider, btn) {
+  if (!auth) { snack('로그인을 준비하고 있어요. 조금만 기다려 주세요.'); return; }
+  if (!navigator.onLine) { snack('인터넷에 연결된 상태에서 로그인해 주세요.'); return; }
+  $$('[data-login]').forEach(b => { b.disabled = true; });
+  btn.classList.add('busy');
+  try {
+    location.assign(await auth.loginUrl(provider, location.origin + location.pathname));
+  } catch {
+    $$('[data-login]').forEach(b => { b.disabled = false; });
+    btn.classList.remove('busy');
+    snack('로그인을 시작하지 못했어요. 다시 시도해 주세요.');
+  }
+}
+
+// ---------- 홈 ----------
 // ---------- 홈 ----------
 
 function viewHome() {
@@ -199,7 +310,7 @@ function viewHome() {
   const b = S.totals(S.sessionsInWeek(state, S.addDays(ws, -7)));
   const name = state.settings.name;
   const out = [`<div class="greeting"><p>${S.longDate(t)}</p><h2>${name ? `${esc(name)}님, ` : ''}오늘도 한 레인씩</h2></div>`];
-  if (installPrompt && !isStandalone() && storage.getItem('lanelog:install-dismissed') !== '1') out.push(installCard());
+  if (installPrompt && !demoBackup && !isStandalone() && storage.getItem('lanelog:install-dismissed') !== '1') out.push(installCard());
   const draft = loadDraft();
   if (draft?.isNew) {
     out.push(`<button class="card draft-card" data-action="resume-draft">${icon('edit')}<span class="grow"><strong>작성 중인 기록이 있어요</strong><small>${S.longDate(draft.values.date)} · 이어서 쓰기</small></span>${icon('chevron')}</button>`);
@@ -219,8 +330,7 @@ function welcomeCard() {
     <h2>첫 기록을 남겨 볼까요?</h2>
     <p>수영을 마치고 거리와 시간만 적어도 충분해요.<br>호흡·발차기처럼 물속에서 느낀 점은 생각날 때 더하면 돼요.</p>
     <button class="btn primary lg" data-action="new">${icon('plus')}첫 연습 기록하기</button>
-    <button class="btn text" data-action="demo">예시 화면 먼저 둘러보기</button>
-    ${!syncConfig && !demoBackup ? `<p class="foot-note">다른 기기에서 쓰던 기록이 있다면 <a class="link" href="#/settings" data-tab="settings">설정 › 기기 간 동기화</a>에서 연결하세요.</p>` : ''}
+    <button class="btn text" data-action="tour">${icon('play')}사용법 둘러보기</button>
   </section>`;
 }
 
@@ -270,7 +380,7 @@ function focusCard(ws) {
   const body = items.length
     ? `<div class="focus-list">${items.map((f, i) => `<div class="focus-item"><span class="focus-num">${i + 1}</span><div class="grow"><strong>${esc(f.title)}</strong>${f.memo ? `<p>${esc(f.memo)}</p>` : ''}</div>${pill(f.status)}</div>`).join('')}</div>`
     : `<p class="muted small">지난주 복기에서 이번 주에 집중할 연습을 정해 두면, 수영 가기 전에 여기서 바로 확인할 수 있어요.</p><button class="btn tonal small" data-action="go-week" data-offset="-1">지난주 복기하기</button>`;
-  return `<section class="card"><div class="card-head"><h3>${icon('target')}이번 주 집중 연습</h3>${items.length ? `<button class="text-link" data-action="go-week" data-offset="-1">바꾸기</button>` : ''}</div>${body}</section>`;
+  return `<section class="card focus-card"><div class="card-head"><h3>${icon('target')}이번 주 집중 연습</h3>${items.length ? `<button class="text-link" data-action="go-week" data-offset="-1">바꾸기</button>` : ''}</div>${body}</section>`;
 }
 
 function latestAssessment(key) {
@@ -472,7 +582,8 @@ function stepperRow(name, label, value, step, unit, idPrefix = 'f') {
 
 function viewSettings() {
   const st = state.settings, rt = st.routine;
-  return `${syncCard()}
+  const top = demoBackup ? (session ? '' : loginCtaCard()) : accountCard();
+  return `${top}
     <form id="settings-form" class="card form-card" autocomplete="off">
       <div class="card-head"><h3>${icon('user')}내 정보</h3><span class="save-hint" aria-live="polite">자동 저장</span></div>
       <label class="field"><span class="label">이름</span><input class="input" name="name" maxlength="40" value="${esc(st.name)}" placeholder="홈 화면 인사에 표시돼요"></label>
@@ -484,15 +595,16 @@ function viewSettings() {
         ${[['free', '자유형'], ['back', '배영'], ['breast', '평영']].map(([k, n]) => `<label class="inline-field"><span>${n}</span><input class="input" name="baseline-${k}" maxlength="40" value="${esc(st.baseline[k])}" placeholder="예: 25m"></label>`).join('')}
       </div>
     </form>
-    <section class="card"><div class="card-head"><h3>${icon('download')}백업</h3></div>
+    ${demoBackup ? '' : `<section class="card"><div class="card-head"><h3>${icon('download')}백업</h3></div>
       <p class="muted small">기록 전체를 JSON 파일로 저장하거나, 저장해 둔 파일을 불러와 지금 기록과 합칠 수 있어요. 이전 Swimnote 백업 파일도 불러올 수 있어요.</p>
       <div class="btn-row"><button class="btn tonal" data-action="export">${icon('download')}내보내기</button><label class="btn tonal" tabindex="0">${icon('upload')}가져오기<input type="file" id="import-file" accept="application/json,.json" hidden></label></div>
-    </section>
+    </section>`}
     <section class="card"><div class="card-head"><h3>${icon('phone')}앱</h3></div>
       ${installRow()}
-      <button class="list-btn" data-action="demo">${icon('info')}<span class="grow">예시 화면 둘러보기</span>${icon('chevron')}</button>
+      <button class="list-btn" data-action="tour">${icon('play')}<span class="grow">사용법 둘러보기</span>${icon('chevron')}</button>
       <p class="foot-note">레인로그 ${APP_VERSION}${BUILD.startsWith('__') ? ' (개발용)' : ` · ${BUILD}`}${storageVolatile ? '<br><b>이 브라우저는 저장 공간을 막아 두어서, 창을 닫으면 기록이 사라질 수 있어요.</b>' : ''}</p>
-    </section>`;
+    </section>
+    ${session && !demoBackup ? privacyCard() : ''}`;
 }
 
 function installRow() {
@@ -501,43 +613,82 @@ function installRow() {
   return `<p class="list-note">${icon('phone')}<span>Chrome 메뉴(⋮)에서 <b>홈 화면에 추가</b>를 누르면 앱처럼 쓸 수 있어요.</span></p>`;
 }
 
-function syncCard() {
-  if (!syncConfig) {
-    return `<section class="card sync-card" id="sync"><div class="card-head"><h3>${icon('cloud')}기기 간 동기화</h3><span class="pill gray">꺼짐</span></div>
-      <p>지금은 이 기기에만 저장돼요. 본인 GitHub의 비공개 저장소를 연결하면 휴대폰과 PC에서 같은 기록을 볼 수 있어요.</p>
-      <button class="btn primary block" data-action="sync-setup">${icon('cloud')}GitHub 동기화 설정하기</button>
-      <p class="foot-note">다른 기기에서 이미 연결했다면, 그 기기의 <b>설정 › 다른 기기 연결</b>에 뜨는 QR을 이 기기 카메라로 스캔하세요.</p>
-    </section>`;
-  }
-  const c = syncConfig;
-  const status = syncState.status === 'error' ? pill('확인 필요') : syncState.status === 'offline' ? '<span class="pill gray">오프라인</span>' : '<span class="pill green">켜짐</span>';
-  return `<section class="card sync-card" id="sync"><div class="card-head"><h3>${icon('cloudOk')}기기 간 동기화</h3>${status}</div>
-    <dl class="kv"><dt>저장소</dt><dd><a href="https://github.com/${esc(c.owner)}/${esc(c.repo)}" target="_blank" rel="noopener">${esc(c.owner)}/${esc(c.repo)}</a></dd><dt>마지막 동기화</dt><dd>${syncState.lastSyncedAt ? relTime(syncState.lastSyncedAt) : '아직 없음'}</dd></dl>
-    ${syncState.status === 'error' ? `<p class="error-text">${esc(syncState.message)}</p>` : ''}
-    <div class="btn-row"><button class="btn tonal" data-action="sync-now">${icon('sync')}지금 동기화</button><button class="btn tonal" data-action="sync-qr">${icon('qr')}다른 기기 연결</button></div>
-    <button class="btn text danger small" data-action="sync-disconnect">이 기기에서 연결 해제</button>
+function syncLine() {
+  const st = syncState.status;
+  if (st === 'syncing' || st === 'pending') return [icon('sync'), '동기화하는 중…'];
+  if (st === 'offline') return [icon('cloudOff'), '오프라인 · 연결되면 자동으로 올려요'];
+  if (st === 'error') return [icon('cloudAlert'), '동기화를 확인해 주세요'];
+  if (!S.hasConsent(state.consent)) return [icon('info'), '약관에 동의하면 동기화를 시작해요'];
+  return [icon('cloudOk'), syncState.lastSyncedAt ? `동기화됨 · ${relTime(syncState.lastSyncedAt)}` : '동기화 준비 중'];
+}
+
+function accountCard() {
+  const u = session.user;
+  const name = u.name || u.email || '레인로그 회원';
+  const [ic, line] = syncLine();
+  return `<section class="card account-card" id="account">
+    <div class="account"><span class="avatar" aria-hidden="true">${esc(initial(name))}</span><div class="grow"><strong>${esc(name)}</strong><small>${esc(PROVIDERS[u.provider] || '소셜')} 계정으로 로그인</small></div></div>
+    <p class="sync-line ${syncState.status}">${ic}<span>${line}</span></p>
+    ${syncState.status === 'error' && syncState.message ? `<p class="error-text">${esc(syncState.message)}</p>` : ''}
+    <div class="btn-row"><button class="btn tonal" data-action="sync-now">${icon('sync')}지금 동기화</button><button class="btn tonal" data-action="logout">${icon('logout')}로그아웃</button></div>
+    <p class="foot-note">휴대폰과 PC에서 같은 계정으로 로그인하면 기록이 자동으로 맞춰져요.</p>
   </section>`;
+}
+
+function loginCtaCard() {
+  return `<section class="card cta-card"><div class="card-head"><h3>${icon('user')}내 기록 시작하기</h3></div>
+    <p class="muted small">로그인하면 기록이 계정에 저장되고, 휴대폰과 PC에서 같은 기록을 볼 수 있어요.</p>
+    <div class="login-buttons">${loginButtons()}</div>
+  </section>`;
+}
+
+function privacyCard() {
+  return `<section class="card privacy-card"><div class="card-head"><h3>${icon('shield')}개인정보</h3></div>
+    <label class="switch-row first"><input type="checkbox" id="health-toggle"${state.consent.health ? ' checked' : ''}><span class="switch" aria-hidden="true"></span><span class="grow">통증·불편함 기록<small>건강 정보라서 따로 동의를 받아요. 끄면 저장된 메모도 지워져요.</small></span></label>
+    <a class="list-btn" href="./privacy.html" target="_blank" rel="noopener">${icon('shield')}<span class="grow">개인정보처리방침</span>${icon('external')}</a>
+    <a class="list-btn" href="./terms.html" target="_blank" rel="noopener">${icon('note')}<span class="grow">이용약관</span>${icon('external')}</a>
+    <button type="button" class="list-btn danger" data-action="delete-account">${icon('trash')}<span class="grow">회원 탈퇴</span>${icon('chevron')}</button>
+  </section>`;
+}
+
+function setHealthConsent(on, input) {
+  const now = Date.now();
+  if (on) {
+    commit(next => { next.consent = { ...next.consent, health: true, updatedAt: now }; });
+    snack('이제 기록할 때 통증·불편함을 남길 수 있어요.');
+    return;
+  }
+  const n = state.sessions.filter(s => s.symptoms).length;
+  if (n && !confirm(`저장된 통증·불편함 메모 ${n}개가 함께 지워져요. 끌까요?`)) { input.checked = true; return; }
+  commit(next => {
+    next.consent = { ...next.consent, health: false, updatedAt: now };
+    for (const s of next.sessions) if (s.symptoms) { s.symptoms = ''; s.updatedAt = now; }
+  });
+  snack(n ? `통증·불편함 메모 ${n}개를 지웠어요.` : '통증·불편함 기록을 껐어요.');
 }
 
 // ---------- 시트 (전체 화면/하단 시트) + 안드로이드 뒤로 가기 ----------
 
-// 스낵바가 시트 안에 들어가 있으면 시트 내용을 바꾸기 전에 꺼내 둔다.
+// 스낵바·사용법 안내가 시트 안에 들어가 있으면 시트 내용을 바꾸기 전에 꺼내 둔다.
 // 시트에서만 의미 있는 안내(예: '새로 쓰기')는 시트가 바뀌거나 닫히면 함께 숨긴다.
 function rescueSnackbar() {
   const el = $('#snackbar');
-  if (!el) return;
-  if (el.dataset.bound) { el.classList.remove('show'); el.dataset.bound = ''; }
-  if (el.parentElement !== document.body) document.body.append(el);
+  if (el) {
+    if (el.dataset.bound) { el.classList.remove('show'); el.dataset.bound = ''; }
+    if (el.parentElement !== document.body) document.body.append(el);
+  }
+  const layer = $('#tour');
+  if (layer && layer.parentElement !== document.body) { hideTourLayer(); document.body.append(layer); }
 }
 
-function openSheet(type, html, { full = false, id = null } = {}) {
+function openSheet(type, html, { full = false, id = null, locked = false } = {}) {
   flushAutosave();
   rescueSnackbar();
   const dlg = $('#sheet');
   dlg.className = `sheet${full ? ' full' : ''}`;
   dlg.innerHTML = html;
   if (!sheet) history.pushState({ sheet: true }, '');
-  sheet = { type, id, dirty: false };
+  sheet = { type, id, dirty: false, locked };
   if (!dlg.open) dlg.showModal();
   dlg.focus({ preventScroll: true }); // 첫 버튼에 포커스 테두리가 생기거나 키보드가 바로 뜨지 않도록
   $('.sheet-body', dlg)?.scrollTo(0, 0);
@@ -545,6 +696,7 @@ function openSheet(type, html, { full = false, id = null } = {}) {
 
 function closeSheet({ force = false } = {}) {
   if (!sheet) return;
+  if (sheet.locked && !force) return;
   flushAutosave();
   if (!force && sheet.dirty && !confirm('저장하지 않은 내용이 있어요. 닫을까요?')) return;
   if (sheet.type === 'editor') clearDraft();
@@ -553,11 +705,31 @@ function closeSheet({ force = false } = {}) {
   else finishClose();
 }
 
+/**
+ * 확인 없이 바로 닫는다 (화면 전환용). 넣어 둔 뒤로 가기 기록도 정리하고, 그 이동이 끝나면 완료된다.
+ * 주소를 바꾸기 전에 기다려야 뒤로 가기가 바꾼 주소를 되돌리지 않는다.
+ */
+function dropSheet() {
+  if (!sheet) return Promise.resolve();
+  const hadEntry = history.state?.sheet;
+  finishClose();
+  return hadEntry ? stepBack() : Promise.resolve();
+}
+
+/** 넣어 둔 뒤로 가기 기록 하나를 조용히 걷어 낸다 */
+function stepBack() {
+  return new Promise(resolve => {
+    const done = () => { if (ignoreNextPop === done) ignoreNextPop = null; resolve(); };
+    ignoreNextPop = done;
+    history.back();
+    setTimeout(done, 500);
+  });
+}
+
 function finishClose() {
   const dlg = $('#sheet');
   sheet = null;
   sheetClosing = false;
-  pendingConnect = null;
   rescueSnackbar();
   if (dlg.open) dlg.close();
   dlg.innerHTML = '';
@@ -565,17 +737,21 @@ function finishClose() {
 }
 
 window.addEventListener('popstate', () => {
+  if (ignoreNextPop) { ignoreNextPop(); return; }
+  if (tour) endTour();
   if (sheet) {
+    if (sheet.locked) { history.pushState({ sheet: true }, ''); return; }
     if (sheet.dirty && !confirm('저장하지 않은 내용이 있어요. 닫을까요?')) { history.pushState({ sheet: true }, ''); return; }
     if (sheet.type === 'editor' && sheet.dirty) clearDraft();
     finishClose();
     return;
   }
+  if (mode !== 'app') return;
   const v = parseView();
   if (v !== view) { view = v; render(); window.scrollTo(0, 0); }
 });
 window.addEventListener('hashchange', () => {
-  if (sheet) return;
+  if (sheet || mode !== 'app') return;
   const v = parseView();
   if (v !== view) { view = v; render(); window.scrollTo(0, 0); }
 });
@@ -637,7 +813,7 @@ function openEditor(base, { isNew } = {}) {
           <button type="button" class="chip${s.date === t ? ' on' : ''}" data-date-quick="0">오늘</button><button type="button" class="chip${s.date === y ? ' on' : ''}" data-date-quick="-1">어제</button></div>
         <div class="chips scroll" role="radiogroup" aria-label="상태">${S.STATUSES.map(st => chipRadio('status', st, st, s.status === st)).join('')}</div>
       </section>
-      <section class="group">
+      <section class="group distance">
         <div class="group-head"><h3>거리</h3>${rt ? `<button type="button" class="btn tonal small" data-action="fill-routine">${icon('repeat')}평소 루틴 ${dist(rt)}</button>` : ''}</div>
         ${S.STROKES.map(x => stepperRow(x.key, x.name, s.strokes[x.key], S.POOL_LENGTH, 'm')).join('')}
         <div class="total-line"><span>총 거리</span><span><b id="f-total">${num(S.STROKE_KEYS.reduce((a, k) => a + (s.strokes[k] || 0), 0))}</b>m</span></div>
@@ -650,7 +826,7 @@ function openEditor(base, { isNew } = {}) {
         <div class="field"><div class="label-row"><label class="label" for="f-rpe">체감 난이도</label><output id="f-rpe-out" class="rpe-out">${s.rpe} · ${S.RPE_WORDS[s.rpe]}</output></div>
           <input id="f-rpe" class="range" type="range" name="rpe" min="1" max="10" step="1" value="${s.rpe}"><div class="range-scale"><span>쉬움</span><span>힘듦</span></div></div>
       </section>
-      <section class="group">
+      <section class="group feel">
         <h3>물속에서 느낀 점 <small>선택</small></h3>
         <div class="field"><span class="label">오늘 신경 쓴 부분</span><div class="chips">${S.CORES.map(c => chipCheck('tags', c.title, c.title, s.tags.includes(c.title))).join('')}</div></div>
         <div class="field"><label class="label" for="f-breath">호흡</label><input class="input" id="f-breath" name="breath" maxlength="1000" value="${esc(s.breath)}" placeholder="예: 오른쪽, 3스트로크에 한 번" enterkeyhint="done">
@@ -660,9 +836,9 @@ function openEditor(base, { isNew } = {}) {
         <div class="field"><label class="label" for="f-difficulty">어려웠던 점</label><textarea class="input" id="f-difficulty" name="difficulty" rows="3" maxlength="5000" placeholder="어느 구간에서, 어떤 동작이 어려웠나요?">${esc(s.difficulty)}</textarea></div>
         <div class="field"><label class="label" for="f-memo">메모</label><textarea class="input" id="f-memo" name="memo" rows="3" maxlength="5000" placeholder="기억하고 싶은 내용">${esc(s.memo)}</textarea></div>
       </section>
-      <details class="group symptoms"${s.symptoms ? ' open' : ''}><summary>${icon('info')}통증이나 불편함이 있었나요?</summary>
+      ${symptomsAllowed() ? `<details class="group symptoms"${s.symptoms ? ' open' : ''}><summary>${icon('info')}통증이나 불편함이 있었나요?</summary>
         <textarea class="input" name="symptoms" rows="3" maxlength="2000" placeholder="느낀 그대로 적어 주세요. 없으면 비워 두세요." aria-label="통증이나 불편함">${esc(s.symptoms)}</textarea>
-        <p class="hint">적어 두면 ‘확인 필요’로 표시돼요. 통증이 계속되면 무리하지 말고 전문가와 상담하세요.</p></details>
+        <p class="hint">적어 두면 ‘확인 필요’로 표시돼요. 통증이 계속되면 무리하지 말고 전문가와 상담하세요.</p></details>` : ''}
       <p class="form-error" id="form-error" role="alert"></p>
     </div>
     <footer class="sheet-footer"><button type="submit" class="btn primary block lg">${icon('check')}${isNew ? '기록 저장' : '수정 저장'}</button></footer>
@@ -854,9 +1030,9 @@ function saveForm(form) {
   setSaveHint(form, demoBackup ? '예시 · 저장 안 됨' : '저장됨');
 }
 
-// ---------- 동기화 ----------
+// ---------- 계정 동기화 ----------
 
-let syncTimer = null, syncing = false, syncAgain = false;
+let syncTimer = null, syncing = false, syncAgain = false, syncRun = null;
 
 function setSyncState(status, message = '') {
   syncState.status = status;
@@ -870,53 +1046,79 @@ function renderSyncButton() {
   if (!btn) return;
   let ic = 'cloudOk', label = '동기화됨', cls = 'ok';
   if (demoBackup) { ic = 'info'; label = '예시 화면'; cls = 'off'; }
-  else if (!syncConfig) { ic = 'phone'; label = '이 기기에 저장'; cls = 'off'; }
+  else if (!session) { ic = 'phone'; label = '이 기기에 저장'; cls = 'off'; }
   else if (syncState.status === 'syncing' || syncState.status === 'pending') { ic = 'sync'; label = '동기화 중'; cls = 'busy'; }
   else if (syncState.status === 'error') { ic = 'cloudAlert'; label = '확인 필요'; cls = 'error'; }
   else if (syncState.status === 'offline') { ic = 'cloudOff'; label = '오프라인'; cls = 'offline'; }
+  else if (!S.hasConsent(state.consent)) { ic = 'info'; label = '동의 필요'; cls = 'off'; }
   btn.className = `sync-btn ${cls}`;
   btn.innerHTML = `${icon(ic)}<span>${label}</span>`;
   btn.setAttribute('aria-label', `동기화 상태: ${label}`);
 }
 
 function scheduleSync(delay = 1500) {
-  if (!syncConfig || demoBackup) return;
+  if (!session || demoBackup) return;
   clearTimeout(syncTimer);
   syncTimer = setTimeout(() => runSync(), delay);
   if (syncState.status !== 'syncing') { syncState.status = 'pending'; renderSyncButton(); }
 }
 
-async function runSync({ manual = false } = {}) {
+/** 서버가 토큰을 거절하면 한 번 갱신해서 다시 시도한다 */
+async function withToken(fn) {
+  const token = await auth.getAccessToken();
+  try {
+    return await fn(token);
+  } catch (e) {
+    if (e.code !== 'auth') throw e;
+    return fn(await auth.getAccessToken({ force: true }));
+  }
+}
+
+function runSync(opts) {
+  if (syncing) { syncAgain = true; return syncRun; }
+  syncRun = doSync(opts).finally(() => { syncRun = null; });
+  return syncRun;
+}
+
+async function doSync({ manual = false } = {}) {
   clearTimeout(syncTimer);
-  if (!syncConfig || demoBackup) return false;
-  if (syncing) { syncAgain = true; return false; }
+  if (!session || demoBackup || !auth) return false;
   if (!navigator.onLine) {
     setSyncState('offline');
     if (manual) snack('오프라인이에요. 연결되면 자동으로 동기화해요.');
+    maybeAskConsent();
     return false;
   }
   syncing = true;
   setSyncState('syncing');
   const snapshot = state;
-  const before = S.canonical(snapshot);
   const knownIds = new Set(snapshot.sessions.map(s => s.id));
+  const before = S.canonical(snapshot);
   try {
-    const merged = await Sync.syncOnce(syncConfig, snapshot, { device: Sync.deviceLabel() });
+    const res = await withToken(token => Cloud.syncOnce(
+      { url: cloud.url, key: cloud.key, token, userId: session.user.id },
+      snapshot, cloudMeta, { push: S.hasConsent(snapshot.consent) },
+    ));
+    if (!session) return false; // 그 사이 로그아웃
     const changedDuring = state !== snapshot;
-    state = S.mergeStates(state, merged);
-    S.saveLocal(state, storage);
-    syncState.lastSyncedAt = Date.now();
-    storage.setItem('lanelog:last-sync', String(syncState.lastSyncedAt));
+    state = changedDuring ? S.mergeStates(state, res.state) : res.state;
+    cloudMeta = res.meta;
+    try { S.saveLocal(state, storage); Cloud.saveMeta(cloudMeta, storage); } catch { /* 공간 부족: 다음에 다시 */ }
+    syncState.lastSyncedAt = cloudMeta.lastSyncedAt;
     setSyncState('ok');
-    if (S.canonical(merged) !== before) softRender();
-    const added = merged.sessions.filter(s => !knownIds.has(s.id)).length;
-    if (manual) snack(added ? `동기화했어요 · 새 기록 ${added}개` : '동기화했어요.');
+    if (S.canonical(res.state) !== before) softRender();
+    const added = state.sessions.filter(s => !knownIds.has(s.id)).length;
+    if (claimedCount && res.pushed) { snack(`이 기기에 있던 기록 ${claimedCount}개를 계정에 저장했어요.`); claimedCount = 0; }
+    else if (manual) snack(added ? `동기화했어요 · 새 기록 ${added}개` : '동기화했어요.');
     else if (added) snack(`다른 기기의 기록 ${added}개를 가져왔어요.`);
     if (changedDuring) syncAgain = true;
+    maybeAskConsent();
     return true;
   } catch (e) {
+    if (e.code === 'expired' || e.code === 'signed-out') { handleExpired(); return false; }
     setSyncState(e.code === 'offline' ? 'offline' : 'error', e.message);
     if (manual) snack(e.message);
+    maybeAskConsent();
     return false;
   } finally {
     syncing = false;
@@ -924,90 +1126,160 @@ async function runSync({ manual = false } = {}) {
   }
 }
 
-function openSyncSetup() {
-  if (demoBackup) { snack('예시 화면을 닫은 뒤 설정해 주세요.'); return; }
-  const newRepo = `https://github.com/new?name=${Sync.DEFAULT_REPO}&visibility=private&description=${encodeURIComponent('레인로그 동기화 데이터')}`;
-  const html = `<form id="sync-form" class="sheet-form" autocomplete="off">
-    <header class="sheet-bar"><button type="button" class="icon-btn" data-action="close-sheet" aria-label="닫기">${icon('close')}</button><h2>GitHub 동기화 설정</h2><span class="bar-spacer"></span></header>
+// ---------- 로그인 · 약관 동의 · 로그아웃 · 탈퇴 ----------
+
+/** 이 기기의 기록을 로그인한 계정의 것으로 정한다 */
+function claimLocal(userId) {
+  const owner = storage.getItem(Cloud.OWNER_KEY);
+  if (owner === userId) { cloudMeta = Cloud.loadMeta(storage, userId); return; }
+  if (owner) state = S.blankState(); // 다른 계정이 남긴 기록은 이어받지 않는다
+  else claimedCount = state.sessions.length; // 로그인 전부터 이 기기에 있던 기록은 이 계정으로 옮긴다
+  cloudMeta = Cloud.freshMeta(userId);
+  try {
+    S.saveLocal(state, storage);
+    Cloud.saveMeta(cloudMeta, storage);
+    storage.setItem(Cloud.OWNER_KEY, userId);
+  } catch { /* 저장 공간 문제는 다음 저장 때 다시 알린다 */ }
+}
+
+/** 이 기기에서 계정의 흔적(기록 사본, 동기화 상태)을 지운다 */
+function wipeLocal() {
+  for (const k of [Cloud.META_KEY, Cloud.OWNER_KEY, DRAFT_KEY, `${S.STORAGE_KEY}:corrupt`]) storage.removeItem(k);
+  state = S.blankState();
+  try { S.saveLocal(state, storage); } catch { /* 무시 */ } // 빈 기록을 저장해 두어야 예전 Swimnote 값을 다시 읽지 않는다
+  cloudMeta = null;
+  claimedCount = 0;
+  syncState = { status: 'idle', message: '', lastSyncedAt: 0 };
+}
+
+async function goLanding(message = '') {
+  await endTour();
+  if (demoBackup) { state = demoBackup; demoBackup = null; }
+  await dropSheet();
+  clearTimeout(syncTimer);
+  session = null;
+  mode = 'landing';
+  view = 'home';
+  weekOffset = 0;
+  history.replaceState(null, '', location.pathname);
+  render();
+  window.scrollTo(0, 0);
+  if (message) snack(message);
+}
+
+function handleExpired() {
+  auth?.clear();
+  goLanding('로그인이 만료됐어요. 다시 로그인해 주세요.');
+}
+
+async function maybeAskConsent() {
+  if (!session || demoBackup || tour || S.hasConsent(state.consent) || sheet?.type === 'consent') return;
+  if (sheet) await dropSheet();
+  if (sheet || !session || S.hasConsent(state.consent)) return;
+  openConsent();
+}
+
+function openConsent() {
+  const name = session.user.name;
+  const item = (name, kind, label, more, href) => `<div class="check-item">
+      <label class="check-row"><input type="checkbox" name="${name}"><span class="check" aria-hidden="true"></span><span class="grow"><b class="badge ${kind === '필수' ? 'req' : 'opt'}">${kind}</b>${label}</span></label>
+      ${more || href ? `<details class="more"><summary>내용 보기</summary>${more || ''}${href ? `<a class="link" href="${href}" target="_blank" rel="noopener">전문 보기</a>` : ''}</details>` : ''}
+    </div>`;
+  openSheet('consent', `<form id="consent-form" class="sheet-form" novalidate>
+    <header class="sheet-bar solo"><h2>레인로그 시작하기</h2></header>
     <div class="sheet-body">
-      <p class="lead">본인 GitHub 계정의 <b>비공개 저장소</b>에 기록 파일 하나를 두고, 휴대폰과 PC가 이 파일로 기록을 맞춰요. 처음 한 번만 설정하면 돼요.</p>
-      <ol class="steps">
-        <li><b class="step-title">비공개 저장소 만들기</b><p>이름은 <code>${Sync.DEFAULT_REPO}</code>, 공개 범위는 <b>Private</b>으로 만들어 주세요.</p>
-          <a class="btn tonal small" href="${newRepo}" target="_blank" rel="noopener">GitHub에서 만들기${icon('external')}</a></li>
-        <li><b class="step-title">토큰 만들기</b><p><b>Repository access</b>는 <b>Only select repositories</b>에서 <code>${Sync.DEFAULT_REPO}</code>만 고르고, <b>Permissions</b>에서 <b>Contents</b>를 <b>Read and write</b>로 바꿔 주세요. 만들어진 <code>github_pat_…</code> 값을 복사하세요.</p>
-          <a class="btn tonal small" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">토큰 만들기${icon('external')}</a></li>
-        <li><b class="step-title">아래에 입력</b>
-          <label class="field"><span class="label">GitHub 아이디</span><input class="input" name="owner" autocapitalize="off" autocorrect="off" spellcheck="false" required placeholder="예: my-github-id"></label>
-          <label class="field"><span class="label">저장소 이름</span><input class="input" name="repo" value="${Sync.DEFAULT_REPO}" autocapitalize="off" autocorrect="off" spellcheck="false" required></label>
-          <label class="field"><span class="label">토큰</span><input class="input mono" name="token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required placeholder="github_pat_…"></label>
-          <details class="advanced"><summary>고급 설정</summary><label class="field"><span class="label">파일 경로</span><input class="input" name="path" value="${Sync.DEFAULT_PATH}" autocapitalize="off" spellcheck="false"></label></details>
-        </li>
-      </ol>
-      <p class="hint">토큰은 이 기기에만 저장되고 GitHub 말고는 어디에도 보내지 않아요. 저장할 때마다 저장소에 커밋이 남아서 이전 기록으로 되돌릴 수도 있어요.</p>
-      <p class="form-error" id="sync-error" role="alert"></p>
+      <p class="lead">${name ? `<b>${esc(name)}</b>님, 반가워요!<br>` : '반가워요!<br>'}시작하기 전에 아래 내용을 확인해 주세요.</p>
+      <label class="check-row all"><input type="checkbox" name="all"><span class="check" aria-hidden="true"></span><b class="grow">모두 동의하기</b></label>
+      <div class="check-list">
+        ${item('age', '필수', '만 14세 이상이에요', '', '')}
+        ${item('terms', '필수', '이용약관 동의', '', './terms.html')}
+        ${item('privacy', '필수', '개인정보 수집·이용 동의', `<dl class="consent-table">
+            <dt>수집 항목</dt><dd>카카오·Google 계정 식별자, 닉네임, 이메일(제공한 경우), 직접 입력한 수영 기록·주간 복기·설정</dd>
+            <dt>이용 목적</dt><dd>로그인, 기록 저장과 기기 간 동기화</dd>
+            <dt>보유 기간</dt><dd>회원 탈퇴 시 즉시 삭제</dd></dl>
+            <p>동의하지 않을 수 있지만, 그러면 레인로그를 이용할 수 없어요.</p>`, './privacy.html')}
+        ${item('health', '선택', '통증·불편함 기록(건강 정보) 저장 동의', `<dl class="consent-table">
+            <dt>수집 항목</dt><dd>기록할 때 직접 적은 통증·불편함 메모</dd>
+            <dt>이용 목적</dt><dd>기록 보관과 ‘확인 필요’ 표시</dd>
+            <dt>보유 기간</dt><dd>동의를 철회하거나 탈퇴할 때 즉시 삭제</dd></dl>
+            <p>동의하지 않아도 다른 기능은 모두 쓸 수 있어요. 이 칸만 보이지 않아요. 설정에서 언제든 바꿀 수 있어요.</p>`, './privacy.html#health')}
+      </div>
+      <p class="form-error" id="consent-error" role="alert"></p>
+      <button type="button" class="btn text small decline" data-action="consent-decline">가입하지 않을래요</button>
     </div>
-    <footer class="sheet-footer"><button type="submit" class="btn primary block lg">${icon('cloud')}연결하고 동기화</button></footer>
-  </form>`;
-  openSheet('sync-setup', html, { full: true });
+    <footer class="sheet-footer"><button type="submit" class="btn primary block lg" disabled>동의하고 시작하기</button></footer>
+  </form>`, { full: true, locked: true });
 }
 
-async function connectSync(cfg) {
-  const info = await Sync.checkRepo(cfg);
-  if (!info.isPrivate && !confirm(`${info.fullName}은(는) 공개 저장소예요. 수영 기록을 누구나 볼 수 있게 돼요.\n비공개 저장소를 권장해요. 그래도 연결할까요?`)) return false;
-  const knownIds = new Set(state.sessions.map(s => s.id));
-  const merged = await Sync.syncOnce(cfg, state, { device: Sync.deviceLabel() });
-  Sync.saveSyncConfig(cfg, storage);
-  syncConfig = cfg;
-  state = S.mergeStates(state, merged);
-  S.saveLocal(state, storage);
-  syncState = { status: 'ok', message: '', lastSyncedAt: Date.now() };
-  storage.setItem('lanelog:last-sync', String(syncState.lastSyncedAt));
-  const added = merged.sessions.filter(s => !knownIds.has(s.id)).length;
-  mainStale = true;
-  snack(added ? `연결했어요 · GitHub에서 기록 ${added}개를 가져왔어요.` : '연결했어요. 이제 기록이 자동으로 동기화돼요.');
-  return true;
+function syncConsentForm(f) {
+  const boxes = ['age', 'terms', 'privacy', 'health'].map(n => f.elements[n]);
+  f.elements.all.checked = boxes.every(b => b.checked);
+  f.querySelector('[type="submit"]').disabled = !boxes.slice(0, 3).every(b => b.checked);
 }
 
-async function submitConnect(button, cfg, errEl) {
-  const label = button.innerHTML;
-  button.disabled = true;
-  button.textContent = '연결하는 중…';
+function submitConsent(f) {
+  const d = new FormData(f);
+  if (!['age', 'terms', 'privacy'].every(n => d.has(n))) { $('#consent-error').textContent = '필수 항목에 모두 동의해 주세요.'; return; }
+  const now = Date.now();
+  commit(next => { next.consent = { v: S.CONSENT_VERSION, agreedAt: now, health: d.has('health'), updatedAt: now }; }, { render: false });
+  sheet.locked = false;
+  closeSheet({ force: true });
+  render();
+  snack(claimedCount ? '반가워요! 이 기기에 있던 기록도 계정에 저장할게요.' : '반가워요! 수영을 마치면 기록을 남겨 보세요.');
+}
+
+async function logout() {
+  flushAutosave();
+  if (syncRun) await syncRun;
+  if (navigator.onLine) await runSync();
+  const pending = cloudMeta ? Cloud.pendingEntries(state, cloudMeta).length : 0;
+  const msg = pending
+    ? `아직 서버에 올라가지 않은 기록이 있어요 (${pending}개).\n지금 로그아웃하면 이 내용은 사라져요. 그래도 로그아웃할까요?`
+    : '로그아웃할까요?\n이 기기에 있는 기록 사본은 지워지고, 다시 로그인하면 그대로 불러와요.';
+  if (!confirm(msg)) return;
+  await auth.signOut();
+  wipeLocal();
+  goLanding('로그아웃했어요.');
+}
+
+function openDeleteAccount() {
+  openSheet('delete-account', `<div class="sheet-wrap">
+    <header class="sheet-bar"><button type="button" class="icon-btn" data-action="close-sheet" aria-label="닫기">${icon('close')}</button><h2>회원 탈퇴</h2><span class="bar-spacer"></span></header>
+    <div class="sheet-body">
+      <p class="lead">탈퇴하면 계정과 서버에 저장된 기록 <b>${state.sessions.length}개</b>, 주간 복기, 설정이 <b>바로 지워지고 되돌릴 수 없어요.</b> 이 기기에 있는 사본도 함께 지워져요.</p>
+      <div class="notice">${icon('download')}<div><strong>기록을 남겨 두고 싶다면</strong><p>먼저 백업 파일을 받아 두세요. 나중에 다시 가입해서 불러올 수 있어요.</p></div></div>
+      <button type="button" class="btn tonal block" data-action="export">${icon('download')}백업 파일 받기</button>
+      <label class="check-row confirm"><input type="checkbox" id="delete-confirm"><span class="check" aria-hidden="true"></span><span class="grow">모든 기록이 지워진다는 것을 확인했어요</span></label>
+      <p class="form-error" id="delete-error" role="alert"></p>
+    </div>
+    <footer class="sheet-footer"><button type="button" class="btn danger-fill block lg" data-action="delete-account-confirm" disabled>탈퇴하기</button></footer>
+  </div>`, { full: true });
+}
+
+/** 서버의 계정과 기록을 지운다. keepLocal: 가입 전부터 이 기기에 있던 기록은 남긴다 (약관 동의 거절) */
+async function deleteAccountNow(btn, errEl, { keepLocal = false } = {}) {
+  const label = btn.innerHTML;
+  btn.disabled = true;
+  btn.textContent = '처리하는 중…';
   errEl.textContent = '';
   try {
-    if (await connectSync(cfg)) closeSheet({ force: true });
+    if (!navigator.onLine) throw new Cloud.CloudError('인터넷에 연결된 상태에서 다시 시도해 주세요.', 'offline');
+    await withToken(token => Cloud.deleteAccount({ url: cloud.url, key: cloud.key, token }));
+    auth.clear();
+    if (keepLocal) {
+      for (const k of [Cloud.META_KEY, Cloud.OWNER_KEY]) storage.removeItem(k);
+      cloudMeta = null;
+      goLanding('가입을 취소했어요. 계정 정보는 지웠어요.');
+    } else {
+      wipeLocal();
+      goLanding('탈퇴했어요. 그동안 함께해 주셔서 고마워요.');
+    }
   } catch (e) {
+    if (e.code === 'expired' || e.code === 'signed-out') { handleExpired(); return; }
     errEl.textContent = e.message;
-  } finally {
-    button.disabled = false;
-    button.innerHTML = label;
+    btn.disabled = false;
+    btn.innerHTML = label;
   }
-}
-
-function openConnectSheet(cfg) {
-  pendingConnect = cfg;
-  const html = `<div class="sheet-wrap">
-    <header class="sheet-bar"><button type="button" class="icon-btn" data-action="close-sheet" aria-label="닫기">${icon('close')}</button><h2>이 기기 연결하기</h2><span class="bar-spacer"></span></header>
-    <div class="sheet-body">
-      <p class="lead">다른 기기에서 보낸 동기화 정보예요. 연결하면 이 기기의 기록과 GitHub의 기록이 합쳐져요.</p>
-      <dl class="kv"><dt>저장소</dt><dd>${esc(cfg.owner)}/${esc(cfg.repo)}</dd></dl>
-      <p class="form-error" id="connect-error" role="alert"></p>
-    </div>
-    <footer class="sheet-footer"><button type="button" class="btn primary block lg" data-action="connect-confirm">${icon('cloud')}연결하기</button></footer>
-  </div>`;
-  openSheet('connect', html);
-}
-
-function openQR() {
-  const link = Sync.makeConnectLink(location.origin + location.pathname, syncConfig);
-  const html = `<div class="sheet-wrap">
-    <header class="sheet-bar"><button type="button" class="icon-btn" data-action="close-sheet" aria-label="닫기">${icon('close')}</button><h2>다른 기기 연결</h2><span class="bar-spacer"></span></header>
-    <div class="sheet-body center">
-      <div class="qr">${qrSVG(link, { label: '다른 기기 연결용 QR 코드' })}</div>
-      <p class="lead">연결할 휴대폰의 <b>카메라 앱</b>으로 이 QR을 비추세요. 레인로그가 열리면 ‘연결하기’만 누르면 돼요.</p>
-      <div class="notice warn">${icon('info')}<p>QR과 링크에는 동기화 토큰이 들어 있어요. 다른 사람에게 보여 주거나 공유하지 마세요.</p></div>
-      <button type="button" class="btn tonal" data-action="copy-link" data-link="${esc(link)}">${icon('copy')}링크 복사</button>
-    </div></div>`;
-  openSheet('qr', html);
 }
 
 // ---------- 백업 ----------
@@ -1039,7 +1311,7 @@ async function importBackup(file) {
   }
 }
 
-// ---------- 예시 화면 ----------
+// ---------- 예시 화면 + 사용법 안내 ----------
 
 function demoState() {
   const ws = S.startOfWeek(S.today()), t = S.today(), now = Date.now();
@@ -1065,26 +1337,174 @@ function demoState() {
     assessments: { breath: { value: 'improved', note: '고개가 덜 들림' }, sink: { value: 'unverified', note: '' }, kick: { value: 'same', note: '' } },
     done: true, updatedAt: now,
   };
-  return S.normalizeState({ sessions, reviews: { [prev]: review }, deleted: {}, settings: { ...S.defaultSettings(), name: '', baseline: { free: '200m', back: '50m', breast: '25m' } } });
+  return S.normalizeState({ sessions, reviews: { [prev]: review }, deleted: {}, settings: { ...S.defaultSettings(), name: '', routine: { free: 250, back: 50, breast: 0, other: 0, minutes: 40 }, baseline: { free: '200m', back: '50m', breast: '25m' } } });
 }
 
-function startDemo() {
-  if (demoBackup) return;
-  flushAutosave();
-  if (sheet) closeSheet({ force: true });
-  demoBackup = state;
-  state = demoState();
+async function startDemo({ withTour = false } = {}) {
+  if (!demoBackup) {
+    flushAutosave();
+    await dropSheet();
+    demoBackup = state;
+    state = demoState();
+  }
+  mode = 'app';
   weekOffset = 0;
-  if (view !== 'home') goTab('home'); else render();
+  search = ''; filterStatus = ''; filterTag = '';
+  view = 'home';
+  history.replaceState(null, '', '#/home');
+  render();
   window.scrollTo(0, 0);
+  if (withTour) startTour();
 }
 
-function endDemo() {
+async function endDemo() {
   if (!demoBackup) return;
+  await endTour();
+  await dropSheet();
   state = demoBackup;
   demoBackup = null;
+  weekOffset = 0;
+  if (!session) { goLanding(); return; }
+  view = 'home';
+  history.replaceState(null, '', '#/home');
   render();
+  window.scrollTo(0, 0);
   runSync();
+}
+
+const TOUR_STEPS = [
+  { view: 'home', target: '.week-card', title: '이번 주 한눈에', body: '이번 주에 몇 번, 몇 m 수영했는지 바로 보여요. 막대는 요일별 거리예요.' },
+  { view: 'home', target: '.focus-card', title: '이번 주 집중 연습', body: '주말 복기에서 정한 연습 포인트가 여기 떠요. 수영 가기 전에 한 번 보고 가세요.' },
+  { view: 'home', target: () => (isWide() ? '.nav .nav-cta' : '#fab'), title: '수영 끝나고 1분 기록', body: '이 버튼을 누르면 바로 기록을 시작해요.' },
+  { editor: true, target: '#session-form .group.distance', title: '거리는 버튼으로', body: '영법별로 25m씩 더하고 빼요. ‘평소 루틴’을 누르면 한 번에 채워지고, 총 거리와 25m 반복 횟수는 자동으로 계산돼요.' },
+  { editor: true, target: '#session-form .group.feel .field', title: '물속에서 느낀 점', body: '호흡·다리·발차기 중 신경 쓴 부분을 고르고 한 줄만 적어도 충분해요. 주간 복기 때 다시 보여 줘요.' },
+  { view: 'week', offset: -1, target: '#focus-form', title: '주말엔 한 주 돌아보기', body: '지난주와 비교해 달라진 점을 적고, 다음 주에 집중할 연습을 1–2개 정해요. 여기서 정한 연습이 홈에 떠요.' },
+  { view: 'records', target: '.records-top', title: '지난 기록 찾기', body: '‘호흡’, ‘킥판’처럼 검색하거나 상태별로 모아 볼 수 있어요.' },
+  { view: 'home', final: true, title: '이제 직접 눌러 보세요',
+    body: () => (session ? '예시 기록이라 마음껏 눌러 봐도 저장되지 않아요. 다 보셨으면 내 기록으로 돌아가세요.' : '예시 기록이라 마음껏 눌러 봐도 저장되지 않아요. 마음에 들면 카카오나 Google 계정으로 바로 시작하세요.') },
+];
+
+function startTour() {
+  if (!demoBackup) { startDemo({ withTour: true }); return; }
+  tour = { i: -1, target: null, token: null };
+  showTourStep(0);
+}
+
+function hideTourLayer() {
+  const layer = $('#tour');
+  if (!layer) return;
+  if (layer.matches?.(':popover-open')) layer.hidePopover();
+  layer.classList.remove('open');
+}
+
+async function showTourStep(i) {
+  const step = TOUR_STEPS[i];
+  if (!tour || !step) { endTour(); return; }
+  const token = {};
+  Object.assign(tour, { i, token, target: null });
+  hideTourLayer();
+  if (document.body.contains($('#tour')) && $('#tour').parentElement !== document.body) document.body.append($('#tour'));
+  let settle = 0;
+  if (step.editor) {
+    if (sheet?.type !== 'editor') { openEditor(tourSession(), { isNew: true }); settle = 320; }
+  } else {
+    if (sheet) await dropSheet();
+    if (tour?.token !== token) return;
+    const changed = view !== step.view || (step.offset !== undefined && weekOffset !== step.offset);
+    if (step.offset !== undefined) weekOffset = step.offset;
+    if (changed) {
+      view = step.view;
+      history.replaceState(null, '', `#/${view}`);
+      render();
+      settle = 260;
+    }
+  }
+  if (settle) await sleep(settle);
+  await frame();
+  if (tour?.token !== token) return; // 그 사이 다음 단계로 넘어감
+  const sel = typeof step.target === 'function' ? step.target() : step.target;
+  const target = sel ? $(sel) : null;
+  if (target) {
+    // 긴 영역은 윗부분(제목)이 보이도록 위로 맞추고, 짧은 영역은 가운데로
+    const tall = target.getBoundingClientRect().height > window.innerHeight * 0.5;
+    target.scrollIntoView({ block: tall ? 'start' : 'center', inline: 'nearest' });
+    if (tall && !sheet) window.scrollBy(0, -($('.appbar')?.offsetHeight || 0) - 8);
+    await frame();
+    await frame();
+    if (tour?.token !== token) return;
+  } else window.scrollTo(0, 0);
+  placeTour(target, step, i);
+}
+
+function placeTour(target, step, i) {
+  const layer = $('#tour');
+  const host = sheet ? $('#sheet') : document.body;
+  if (layer.parentElement !== host) host.append(layer);
+  const last = i === TOUR_STEPS.length - 1;
+  const body = typeof step.body === 'function' ? step.body() : step.body;
+  const finalActions = session
+    ? `<div class="tour-actions"><button type="button" class="btn small" data-tour="done">예시 더 둘러보기</button><button type="button" class="btn primary small" data-tour="exit">내 기록으로</button></div>`
+    : `<div class="login-buttons compact">${loginButtons({ note: false })}</div><button type="button" class="btn text small block" data-tour="done">예시 더 둘러보기</button>`;
+  layer.innerHTML = `<div class="tour-hole${target ? '' : ' none'}"></div>
+    <div class="tour-card${last ? ' final' : ''}" role="dialog" aria-modal="true" aria-labelledby="tour-title" aria-describedby="tour-body">
+      <div class="tour-meta"><span class="tour-step">${i + 1} / ${TOUR_STEPS.length}</span>${last ? '' : '<button type="button" class="tour-skip" data-tour="skip">건너뛰기</button>'}</div>
+      <h3 id="tour-title">${esc(step.title)}</h3>
+      <p id="tour-body">${esc(body)}</p>
+      ${last ? finalActions : `<div class="tour-actions">${i ? '<button type="button" class="btn small" data-tour="prev">이전</button>' : ''}<button type="button" class="btn primary small" data-tour="next">${i === TOUR_STEPS.length - 2 ? '마지막' : '다음'}${icon('chevron')}</button></div>`}
+    </div>`;
+  if (layer.showPopover) layer.showPopover(); else layer.classList.add('open');
+  tour.target = target;
+  positionTour();
+  $('[data-tour="next"], [data-tour="exit"], [data-login="kakao"]', layer)?.focus({ preventScroll: true });
+}
+
+function positionTour() {
+  const layer = $('#tour');
+  const hole = $('.tour-hole', layer), card = $('.tour-card', layer);
+  if (!tour || !card) return;
+  const vw = document.documentElement.clientWidth, vh = window.innerHeight;
+  const ch = card.offsetHeight;
+  const target = tour.target?.isConnected ? tour.target : null;
+  if (!target) { card.style.top = `${Math.max(16, (vh - ch) / 2)}px`; return; }
+  const r = target.getBoundingClientRect(), pad = 6;
+  const top = Math.max(8, r.top - pad), bottom = Math.min(vh - 8, r.bottom + pad);
+  const left = Math.max(4, r.left - pad), right = Math.min(vw - 4, r.right + pad);
+  Object.assign(hole.style, { top: `${top}px`, left: `${left}px`, width: `${right - left}px`, height: `${Math.max(0, bottom - top)}px` });
+  const gap = 12;
+  let y;
+  if (vh - bottom >= ch + gap + 12) y = bottom + gap;
+  else if (top >= ch + gap + 12) y = top - gap - ch;
+  else {
+    // 위아래 어디에도 자리가 없으면 카드는 아래에 두고, 강조 영역은 카드 위까지만
+    y = vh - ch - 16;
+    hole.style.height = `${Math.max(48, y - gap - top)}px`;
+  }
+  card.style.top = `${Math.max(8, y)}px`;
+}
+
+function endTour() {
+  if (!tour) return Promise.resolve();
+  tour = null;
+  hideTourLayer();
+  const layer = $('#tour');
+  layer.innerHTML = '';
+  if (layer.parentElement !== document.body) document.body.append(layer);
+  const closing = sheet?.type === 'editor' && demoBackup ? dropSheet() : Promise.resolve();
+  if (pendingRender) render();
+  return closing;
+}
+
+/** 사용법 안내에서 여는 예시 기록: 평소 루틴과 느낀 점이 조금 채워진 상태 */
+function tourSession() {
+  const s = newSessionFor(S.today());
+  const rt = state.settings.routine;
+  for (const k of S.STROKE_KEYS) s.strokes[k] = rt[k];
+  s.total = routineTotal();
+  s.reps = Math.round(s.total / S.POOL_LENGTH);
+  s.minutes = rt.minutes;
+  s.tags = ['자유형 호흡'];
+  s.breath = '오른쪽, 3스트로크';
+  return s;
 }
 
 // ---------- 스낵바 ----------
@@ -1108,10 +1528,24 @@ function snack(message, { action, onAction, timeout = 3500, sheetBound = false }
 // ---------- 이벤트 ----------
 
 document.addEventListener('click', async e => {
+  const tb = e.target.closest('[data-tour]');
+  if (tb && tour) {
+    const a = tb.dataset.tour;
+    if (a === 'next') showTourStep(tour.i + 1);
+    else if (a === 'prev') showTourStep(tour.i - 1);
+    else if (a === 'exit') endDemo();
+    else endTour();
+    return;
+  }
+
+  const lg = e.target.closest('[data-login]');
+  if (lg) { login(lg.dataset.login, lg); return; }
+  if (tour) return; // 안내 중에는 뒤의 화면을 누르지 않는다
+
   const tab = e.target.closest('[data-tab]');
   if (tab) {
     e.preventDefault();
-    if (sheet) return;
+    if (sheet || mode !== 'app') return;
     if (tab.dataset.offset !== undefined) weekOffset = Number(tab.dataset.offset);
     if (tab.dataset.tab === view) render();
     goTab(tab.dataset.tab);
@@ -1209,8 +1643,9 @@ document.addEventListener('click', async e => {
     case 'week-today': weekOffset = 0; render(); break;
     case 'clear-filter': search = ''; filterStatus = ''; filterTag = ''; render(); break;
     case 'export': exportBackup(); break;
-    case 'demo': startDemo(); break;
+    case 'tour': startTour(); break;
     case 'demo-exit': endDemo(); break;
+    case 'login-sheet': openLoginSheet(); break;
     case 'install':
       if (installPrompt) {
         installPrompt.prompt();
@@ -1221,32 +1656,16 @@ document.addEventListener('click', async e => {
       break;
     case 'install-dismiss': storage.setItem('lanelog:install-dismissed', '1'); render(); break;
     case 'sync-status':
-      if (demoBackup) { snack('예시 화면에서는 동기화하지 않아요.'); break; }
-      if (!syncConfig) {
-        goTab('settings');
-        snack('지금은 이 기기에만 저장돼요. 여기서 동기화를 켤 수 있어요.');
-        break;
-      }
+      if (demoBackup) { snack('예시 화면이라 저장하지 않아요.'); break; }
+      if (syncState.status === 'error' || !S.hasConsent(state.consent)) { goTab('settings'); break; }
       runSync({ manual: true });
       break;
-    case 'sync-setup': openSyncSetup(); break;
     case 'sync-now': runSync({ manual: true }); break;
-    case 'sync-qr': if (syncConfig) openQR(); break;
-    case 'copy-link':
-      try { await navigator.clipboard.writeText(el.dataset.link); snack('링크를 복사했어요. 본인에게만 보내세요.'); }
-      catch { snack('복사하지 못했어요. QR을 이용해 주세요.'); }
-      break;
-    case 'sync-disconnect':
-      if (!confirm('이 기기에서 동기화를 끌까요?\n기록은 이 기기와 GitHub에 그대로 남아요.')) break;
-      Sync.clearSyncConfig(storage);
-      syncConfig = null;
-      syncState = { status: 'idle', message: '', lastSyncedAt: 0 };
-      storage.removeItem('lanelog:last-sync');
-      render();
-      snack('동기화를 껐어요.');
-      break;
-    case 'connect-confirm':
-      if (pendingConnect) await submitConnect(el, pendingConnect, $('#connect-error'));
+    case 'logout': logout(); break;
+    case 'delete-account': openDeleteAccount(); break;
+    case 'delete-account-confirm': deleteAccountNow(el, $('#delete-error')); break;
+    case 'consent-decline':
+      if (confirm('가입하지 않으면 방금 만든 계정을 지우고 처음 화면으로 돌아가요.\n계속할까요?')) deleteAccountNow(el, $('#consent-error'), { keepLocal: true });
       break;
   }
 });
@@ -1273,31 +1692,35 @@ document.addEventListener('input', e => {
     queueDraft(form);
     return;
   }
+  if (form.id === 'consent-form') {
+    if (t.name === 'all') for (const n of ['age', 'terms', 'privacy', 'health']) form.elements[n].checked = t.checked;
+    syncConsentForm(form);
+    $('#consent-error').textContent = '';
+    return;
+  }
   if (['review-form', 'focus-form', 'settings-form', 'reflect-form'].includes(form.id)) queueAutosave(form);
 });
 
 document.addEventListener('change', e => {
-  if (e.target.id === 'import-file') {
-    const file = e.target.files?.[0];
+  const t = e.target;
+  if (t.id === 'import-file') {
+    const file = t.files?.[0];
     if (file) importBackup(file);
-    e.target.value = '';
+    t.value = '';
   }
+  if (t.id === 'health-toggle') setHealthConsent(t.checked, t);
+  if (t.id === 'delete-confirm') $('[data-action="delete-account-confirm"]').disabled = !t.checked;
 });
 
 document.addEventListener('submit', e => {
   const f = e.target;
   e.preventDefault();
   if (f.id === 'session-form') submitSession(f);
-  if (f.id === 'sync-form') {
-    const d = new FormData(f);
-    const cfg = Sync.cleanConfig({ owner: d.get('owner'), repo: d.get('repo'), token: d.get('token'), path: d.get('path') });
-    const err = Sync.validateConfig(cfg);
-    if (err) { $('#sync-error').textContent = err; return; }
-    submitConnect(f.querySelector('[type="submit"]'), cfg, $('#sync-error'));
-  }
+  if (f.id === 'consent-form') submitConsent(f);
 });
 
 document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && tour) { e.preventDefault(); endTour(); return; }
   // 입력 칸에서 엔터를 눌러도 기록 전체가 저장되지 않도록 (키보드만 닫는다)
   if (e.key === 'Enter' && e.target.matches('#session-form input:not([type="submit"]), #search')) {
     e.preventDefault();
@@ -1311,27 +1734,34 @@ document.addEventListener('keydown', e => {
 
 document.addEventListener('focusout', () => {
   if (!pendingRender) return;
-  setTimeout(() => { if (pendingRender && !sheet && !isTypingInMain()) render(); }, 0);
+  setTimeout(() => { if (pendingRender && !sheet && !tour && !isTypingInMain()) render(); }, 0);
 });
 
 // 시트: Esc / 안드로이드 뒤로 가기(닫기 요청)
 const dlg = $('#sheet');
-dlg.addEventListener('cancel', e => { e.preventDefault(); closeSheet(); });
+dlg.addEventListener('cancel', e => {
+  e.preventDefault();
+  if (tour) { endTour(); return; }
+  closeSheet();
+});
 dlg.addEventListener('close', () => {
   if (!sheet || sheetClosing) return;
   // 브라우저가 직접 닫은 경우: 넣어 둔 기록 항목을 정리
   const hadEntry = history.state?.sheet;
+  const wasConsent = sheet.type === 'consent';
   sheet = null;
-  pendingConnect = null;
   rescueSnackbar();
-  if (hadEntry) history.back();
+  const after = hadEntry ? stepBack() : Promise.resolve();
   if (pendingRender || mainStale) render();
+  if (wasConsent) after.then(maybeAskConsent); // 약관 동의는 건너뛸 수 없다
 });
 dlg.addEventListener('click', e => {
   if (e.target !== dlg) return;
   const r = dlg.getBoundingClientRect();
   if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) closeSheet();
 });
+
+window.addEventListener('resize', () => { if (tour) positionTour(); });
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') { flushAutosave(); return; }
@@ -1340,16 +1770,21 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('pagehide', flushAutosave);
 window.addEventListener('online', () => runSync());
-window.addEventListener('offline', () => { if (syncConfig) setSyncState('offline'); });
+window.addEventListener('offline', () => { if (session) setSyncState('offline'); });
 setInterval(() => { if (document.visibilityState === 'visible') runSync(); }, 120000);
 
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; softRender(); });
 window.addEventListener('appinstalled', () => { installPrompt = null; snack('홈 화면에 설치했어요.'); softRender(); });
 
-// 다른 탭에서 같은 기기의 기록이 바뀌면 반영
+// 다른 탭에서 바뀐 내용 반영
 window.addEventListener('storage', e => {
-  if (e.key === S.STORAGE_KEY && !demoBackup) { state = S.loadLocal(storage); softRender(); }
-  if (e.key === Sync.CONFIG_KEY) { syncConfig = Sync.loadSyncConfig(storage); renderSyncButton(); }
+  if (e.key === S.STORAGE_KEY && !demoBackup && session) { state = S.loadLocal(storage); softRender(); }
+  if (e.key === AUTH_KEY) {
+    const s = auth?.load() || null;
+    if (!s && session) goLanding('로그아웃했어요.');
+    else if (s && !session) location.reload();
+    else if (s) session = s;
+  }
 });
 
 // ---------- 서비스 워커 (오프라인 사용, 업데이트 알림) ----------
@@ -1375,20 +1810,28 @@ function registerServiceWorker() {
 renderShell();
 $('#sync-btn').dataset.action = 'sync-status';
 $('#fab').dataset.action = 'new';
-pendingConnect = Sync.parseConnectHash(location.hash);
-if (pendingConnect) history.replaceState(null, '', `${location.pathname}#/settings`);
+const redirect = parseRedirect(location.search, location.hash);
 const wantsNew = new URLSearchParams(location.search).has('new');
-if (wantsNew) history.replaceState(null, '', location.pathname + (location.hash || ''));
-view = parseView();
-render();
-if (pendingConnect) {
-  const cfg = pendingConnect;
-  if (syncConfig && syncConfig.owner === cfg.owner && syncConfig.repo === cfg.repo && syncConfig.token === cfg.token) {
-    pendingConnect = null;
-    snack('이미 연결된 기기예요.');
-  } else openConnectSheet(cfg);
-} else if (wantsNew) {
-  openEditor(newSessionFor(S.today()), { isNew: true });
+if (redirect || wantsNew || /^#(connect|error|access_token)=/.test(location.hash)) {
+  history.replaceState(null, '', location.pathname + (location.hash.startsWith('#/') ? location.hash : ''));
 }
-runSync();
+let bootMessage = '';
+if (redirect?.code && auth) {
+  showSplash('로그인하는 중…');
+  try { session = await auth.finishLogin(redirect.code); }
+  catch (e) { bootMessage = e.message; }
+} else if (redirect?.error) bootMessage = redirect.error;
+
+if (session) {
+  claimLocal(session.user.id);
+  syncState.lastSyncedAt = cloudMeta?.lastSyncedAt || 0;
+  mode = 'app';
+  view = parseView();
+} else mode = 'landing';
+render();
+if (bootMessage) snack(bootMessage);
+if (session) {
+  if (wantsNew) openEditor(newSessionFor(S.today()), { isNew: true });
+  runSync();
+}
 registerServiceWorker();

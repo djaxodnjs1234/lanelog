@@ -77,8 +77,15 @@ export function defaultSettings() {
   };
 }
 
+/** 약관 동의 기록. v가 CONSENT_VERSION 이상이면 동의를 마친 계정이다. health: 통증·불편함(건강 정보) 저장 동의 */
+export const CONSENT_VERSION = 1;
+export function defaultConsent() {
+  return { v: 0, agreedAt: 0, health: false, updatedAt: 0 };
+}
+export const hasConsent = c => (c?.v || 0) >= CONSENT_VERSION;
+
 export function blankState() {
-  return { sessions: [], reviews: {}, deleted: {}, settings: defaultSettings() };
+  return { sessions: [], reviews: {}, deleted: {}, settings: defaultSettings(), consent: defaultConsent() };
 }
 
 export function newId() {
@@ -116,16 +123,18 @@ const int = (v, max, min = 0) => {
 };
 const stamp = v => (Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
 const sum = obj => Object.values(obj).reduce((a, b) => a + b, 0);
+/** 기록 id는 서버 키로도 쓰이므로 영문·숫자·_·- 만 남긴다 (같은 id는 어느 기기에서나 같은 결과) */
+export const safeId = v => str(v, 100).trim().replace(/[^A-Za-z0-9_-]/g, '_');
 
 export function normalizeSession(s) {
   if (!isObj(s)) return null;
-  const id = str(s.id, 100).trim();
+  const id = safeId(s.id);
   if (!id || !isValidDate(s.date)) return null;
   const strokes = Object.fromEntries(STROKE_KEYS.map(k => [k, int(s.strokes?.[k], 100000)]));
   const symptoms = str(s.symptoms, 2000);
   let status = STATUSES.includes(s.status) ? s.status : '완료';
   if (symptoms.trim()) status = '확인 필요';
-  const tags = Array.isArray(s.tags) ? [...new Set(s.tags.filter(t => CORE_TITLES.includes(t)))] : [];
+  const tags = Array.isArray(s.tags) ? CORE_TITLES.filter(t => s.tags.includes(t)) : [];
   return {
     id, date: s.date, status, strokes, total: sum(strokes),
     reps: int(s.reps, 4000), minutes: int(s.minutes, 1440), rpe: int(s.rpe ?? 5, 10, 1),
@@ -163,6 +172,11 @@ export function normalizeSettings(s) {
   };
 }
 
+export function normalizeConsent(c) {
+  if (!isObj(c)) return defaultConsent();
+  return { v: int(c.v, 1000), agreedAt: stamp(c.agreedAt), health: c.health === true, updatedAt: stamp(c.updatedAt) };
+}
+
 const sortSessions = list => list.sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt || a.id.localeCompare(b.id));
 
 /** 형식이 크게 어긋나면 예외, 개별 항목의 사소한 오류는 고치거나 건너뛴다. */
@@ -182,19 +196,19 @@ export function normalizeState(input) {
   }
   const deleted = {};
   if (isObj(input.deleted)) {
-    for (const id of Object.keys(input.deleted).sort()) {
-      const t = stamp(input.deleted[id]);
-      if (id.length <= 100 && t) deleted[id] = t;
+    for (const raw of Object.keys(input.deleted).sort()) {
+      const id = safeId(raw), t = stamp(input.deleted[raw]);
+      if (id && t) deleted[id] = Math.max(deleted[id] || 0, t);
     }
   }
-  return { sessions: sortSessions(sessions), reviews, deleted, settings: normalizeSettings(input.settings) };
+  return { sessions: sortSessions(sessions), reviews, deleted, settings: normalizeSettings(input.settings), consent: normalizeConsent(input.consent) };
 }
 
 /** 비교용 표준 문자열 */
 export const canonical = state => JSON.stringify(normalizeState(state));
 
 // ---------- 병합: 두 기기의 기록을 항목 단위로 합친다 ----------
-// 같은 기록은 마지막으로 수정한 쪽(updatedAt)이 이기고, 삭제는 삭제 시각이 수정 시각보다 늦을 때만 반영한다.
+// 같은 기록은 마지막으로 수정한 쪽(updatedAt)이 이기고, 삭제는 삭제 시각이 수정 시각보다 늦거나 같을 때만 반영한다.
 
 export function mergeStates(a, b) {
   const deleted = { ...a.deleted };
@@ -212,8 +226,8 @@ export function mergeStates(a, b) {
     if (!reviews[week] || r.updatedAt > reviews[week].updatedAt) reviews[week] = r;
   }
 
-  const settings = (b.settings?.updatedAt || 0) > (a.settings?.updatedAt || 0) ? b.settings : a.settings;
-  return normalizeState({ sessions, reviews, deleted, settings });
+  const newer = key => ((b[key]?.updatedAt || 0) > (a[key]?.updatedAt || 0) ? b[key] : a[key]);
+  return normalizeState({ sessions, reviews, deleted, settings: newer('settings'), consent: newer('consent') });
 }
 
 // ---------- 통계 ----------
@@ -258,7 +272,7 @@ export function loadLocal(storage) {
   const raw = storage.getItem(STORAGE_KEY);
   if (raw) {
     try { return normalizeState(JSON.parse(raw)); } catch {
-      // 손상된 값은 덮어쓰기 전에 따로 보관해 둔다 (동기화를 켰다면 GitHub에서 다시 받아온다)
+      // 손상된 값은 덮어쓰기 전에 따로 보관해 둔다 (로그인한 계정의 기록은 서버에서 다시 받아온다)
       try { storage.setItem(`${STORAGE_KEY}:corrupt`, raw); } catch { /* 공간 부족 */ }
     }
   }
