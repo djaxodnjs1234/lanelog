@@ -332,6 +332,10 @@ test('계정 동기화: 오류를 알아듣게 알려준다', async () => {
   await assert.rejects(Cloud.syncOnce(conn(sb, { token: 'expired' }), base(), null), e => e.code === 'auth');
   await assert.rejects(Cloud.syncOnce(conn(sb, { fetchImpl: async () => { throw new TypeError('Failed to fetch'); } }), base(), null), e => e.code === 'offline');
   await assert.rejects(Cloud.syncOnce(conn(sb, { fetchImpl: async () => new Response('{"message":"boom"}', { status: 500 }) }), base(), null), e => e.code === 'http' && /500/.test(e.message));
+  // 1인당 저장 한도(5MB)를 넘으면 서버 트리거가 'entries: storage limit'으로 거절한다 (PostgREST는 400)
+  const full = JSON.stringify({ code: 'P0001', details: '5243000 of 5242880 bytes', hint: null, message: 'entries: storage limit' });
+  const limited = async (url, o = {}) => (o.method === 'POST' ? new Response(full, { status: 400 }) : sb.handler(url, o));
+  await assert.rejects(Cloud.syncOnce(conn(sb, { fetchImpl: limited }), S.normalizeState({ sessions: [session({ id: 'one-more', updatedAt: 1 })], reviews: {} }), null), e => e.code === 'limit' && /5MB/.test(e.message) && /이 기기에 그대로/.test(e.message));
 });
 
 test('회원 탈퇴: 서버의 기록이 모두 지워진다', async () => {

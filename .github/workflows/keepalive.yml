@@ -1,0 +1,33 @@
+name: 서버 깨워 두기
+
+# Supabase 무료 플랜은 일주일 동안 데이터베이스 요청이 적으면 프로젝트를 일시정지한다.
+# 하루 두 번 ping()(아무 기록도 읽지 않고 'ok'만 돌려주는 함수)을 불러 깨어 있게 한다.
+# 요청이 실패하면 이 작업이 실패로 표시되고 GitHub이 저장소 주인에게 알림 메일을 보낸다.
+# 주의: 공개 저장소에 60일 동안 커밋이 없으면 GitHub이 예약 작업을 멈춘다.
+#       그때는 Actions 탭 › 서버 깨워 두기 › Enable workflow를 누르면 된다.
+
+on:
+  schedule:
+    - cron: '17 3,15 * * *' # 한국 시간 매일 0시 17분, 12시 17분
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: web/config.js
+          sparse-checkout-cone-mode: false
+      - name: Supabase에 ping 보내기
+        run: |
+          URL=$(sed -n "s/.*SUPABASE_URL = '\(.*\)'.*/\1/p" web/config.js)
+          KEY=$(sed -n "s/.*SUPABASE_KEY = '\(.*\)'.*/\1/p" web/config.js)
+          REPLY=$(curl -fsS --retry 3 --retry-delay 30 --retry-all-errors -X POST "$URL/rest/v1/rpc/ping" \
+            -H "apikey: $KEY" -H 'Content-Type: application/json' -d '{}')
+          echo "응답: $REPLY"
+          [ "$REPLY" = '"ok"' ] || { echo "::error::Supabase가 응답하지 않아요. 일시정지됐는지 대시보드에서 확인해 주세요."; exit 1; }

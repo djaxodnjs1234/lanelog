@@ -198,7 +198,7 @@ async function call(fetchImpl, url, opts) {
   try { const b = await res.json(); detail = b.message || b.msg || b.error_description || ''; } catch { /* 본문 없음 */ }
   if (res.status === 401) throw new CloudError('로그인이 만료됐어요.', 'auth', 401);
   if (res.status === 403) throw new CloudError('이 기록에 접근할 권한이 없어요. 다시 로그인해 주세요.', 'permission', 403);
-  if (/too many rows/.test(detail)) throw new CloudError('저장할 수 있는 기록 수를 넘었어요.', 'limit', res.status);
+  if (/storage limit/.test(detail)) throw new CloudError('계정 저장 공간(1인당 5MB)이 가득 차서 더 올리지 못했어요. 기록은 이 기기에 그대로 있어요.', 'limit', res.status);
   if (res.status === 429) throw new CloudError('요청이 많아 잠시 쉬었다가 다시 올릴게요.', 'ratelimit', 429);
   throw new CloudError(`서버에 잠시 문제가 있어요. 잠시 뒤 다시 시도할게요. (${res.status}${detail ? ` ${detail}` : ''})`, 'http', res.status);
 }
