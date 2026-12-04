@@ -383,7 +383,7 @@ function weekCard(ws, a, b) {
     <div class="card-head"><span class="eyebrow">이번 주 · ${S.shortDate(ws)}–${S.shortDate(S.addDays(ws, 6))}</span><span class="text-link">주간 복기${icon('chevron')}</span></div>
     <div class="hero-number"><b>${num(a.distance)}</b><small>m</small></div>
     <div class="delta">${b.count ? deltaText(a.distance - b.distance, 'm') : '지난주 기록 없음'}</div>
-    <div class="mini-stats"><span><b>${a.count}</b>회 연습</span><span><b>${num(a.minutes)}</b>분</span><span>25m <b>${num(a.reps)}</b>회</span></div>
+    <div class="mini-stats"><span><b>${a.count}</b>회 연습</span><span><b>${num(a.minutes)}</b>분</span><span><b>${num(a.laps)}</b>바퀴</span></div>
     ${dayBars(ws)}
   </a>`;
 }
@@ -531,7 +531,7 @@ function viewWeek() {
     </div>
     ${weekOffset !== 0 ? `<button class="btn text small back-today" data-action="week-today">${icon('calendar')}이번 주로 돌아가기</button>` : ''}
     <div class="day-strip">${days}</div>
-    <section class="card stats-grid">${stat('거리', 'distance', 'm')}${stat('연습', 'count', '회')}${stat('시간', 'minutes', '분')}${stat('25m 반복', 'reps', '회')}</section>
+    <section class="card stats-grid">${stat('거리', 'distance', 'm')}${stat('연습', 'count', '회')}${stat('시간', 'minutes', '분')}${stat('바퀴 · 50m', 'laps', '바퀴')}</section>
     ${list.length ? `<section class="card list-card"><div class="card-head"><h3>${icon('book')}${rel} 기록</h3></div><div class="record-list">${list.map(recordRow).join('')}</div></section>` : ''}
     ${reviewForm(ws, r, list)}
     ${focusForm(ws, r)}
@@ -839,7 +839,7 @@ function openEditor(base, { isNew } = {}) {
         <div class="group-head"><h3>거리 · 시간</h3><button type="button" class="btn tonal small" data-action="fill-routine"${rt ? '' : ' hidden'}>${routineLabel()}</button></div>
         ${S.STROKES.map(x => stepperRow(x.key, x.name, s.strokes[x.key], S.POOL_LENGTH, 'm')).join('')}
         ${stepperRow('minutes', '연습 시간', s.minutes, 5, '분')}
-        <div class="total-line"><span>총 거리</span><span><b id="f-total">${num(S.STROKE_KEYS.reduce((a, k) => a + (s.strokes[k] || 0), 0))}</b>m</span></div>
+        <div class="total-line"><span>총 거리</span><span><b id="f-total">${num(S.STROKE_KEYS.reduce((a, k) => a + (s.strokes[k] || 0), 0))}</b>m<small class="laps" id="f-laps">${lapsText(S.STROKE_KEYS.reduce((a, k) => a + (s.strokes[k] || 0), 0))}</small></span></div>
         <button type="button" class="link routine-save" data-action="save-routine">${icon('repeat')}지금 거리·시간을 평소 루틴으로 저장</button>
       </section>
       <section class="group">
@@ -867,6 +867,7 @@ function openEditor(base, { isNew } = {}) {
   }
 }
 
+const lapsText = total => (total ? ` · ${num(S.laps(total))}바퀴` : '');
 const routineLabel = () => `${icon('repeat')}평소 루틴 ${dist(routineTotal())}${state.settings.routine.minutes ? ` · ${state.settings.routine.minutes}분` : ''}`;
 
 function readSessionForm(f) {
@@ -891,6 +892,7 @@ function readSessionForm(f) {
 function recalcTotal(f) {
   const total = S.STROKE_KEYS.reduce((a, k) => a + toInt(f.elements[k].value), 0);
   $('#f-total').textContent = num(total);
+  $('#f-laps').textContent = lapsText(total);
 }
 
 function syncDateUI(f) {
@@ -948,7 +950,7 @@ function openDetail(id) {
     <header class="sheet-bar"><button type="button" class="icon-btn" data-action="close-sheet" aria-label="닫기">${icon('close')}</button><h2>${S.longDate(s.date)}</h2><button type="button" class="icon-btn" data-action="edit-session" data-id="${esc(s.id)}" aria-label="기록 수정">${icon('edit')}</button></header>
     <div class="sheet-body">
       ${s.symptoms ? `<div class="notice warn">${icon('info')}<div><strong>통증·불편함 기록</strong><p>${esc(s.symptoms)}</p></div></div>` : ''}
-      <div class="detail-stats"><div><small>거리</small><b>${num(s.total)}<small>m</small></b></div><div><small>시간</small><b>${s.minutes}<small>분</small></b></div><div><small>25m 반복</small><b>${s.reps}<small>회</small></b></div><div><small>난이도</small><b>${s.rpe}<small>/10</small></b></div></div>
+      <div class="detail-stats"><div><small>거리</small><b>${num(s.total)}<small>m</small></b></div><div><small>시간</small><b>${s.minutes}<small>분</small></b></div><div><small>바퀴</small><b>${num(S.laps(s.total))}<small>바퀴</small></b></div><div><small>난이도</small><b>${s.rpe}<small>/10</small></b></div></div>
       ${s.total ? `<div class="hbar">${S.STROKES.filter(x => s.strokes[x.key]).map(x => `<span class="seg ${x.key}" style="flex:${s.strokes[x.key]}"></span>`).join('')}</div><ul class="legend compact">${S.STROKES.filter(x => s.strokes[x.key]).map(x => `<li><i class="dot ${x.key}"></i>${x.name} <b>${num(s.strokes[x.key])}m</b></li>`).join('')}</ul>` : ''}
       ${rows.length ? `<dl class="detail-list">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>` : `<p class="muted small detail-empty">물속에서 느낀 점은 아직 없어요. <button type="button" class="link" data-action="edit-session" data-id="${esc(s.id)}">추가하기</button></p>`}
       <form id="reflect-form" class="reflect" data-id="${esc(s.id)}" autocomplete="off">
@@ -1394,7 +1396,7 @@ const TOUR_STEPS = [
   { view: 'home', target: '.week-card', title: '이번 주 한눈에', body: '이번 주에 몇 번, 몇 m 수영했는지 바로 보여요. 막대는 요일별 거리예요.' },
   { view: 'home', target: '.focus-card', title: '이번 주 집중 연습', body: '주말 복기에서 정한 연습 포인트가 여기 떠요. 수영 가기 전에 한 번 보고 가세요.' },
   { view: 'home', target: () => (isWide() ? '.nav .nav-cta' : '#fab'), title: '수영 끝나고 1분 기록', body: '이 버튼을 누르면 바로 기록을 시작해요.' },
-  { editor: true, target: '#session-form .group.distance', title: '거리와 시간은 버튼으로', body: '영법별로 25m씩 더하고 빼요. ‘평소 루틴’을 누르면 거리와 시간이 한 번에 채워져요. 지금 값을 평소 루틴으로 저장할 수도 있어요.' },
+  { editor: true, target: '#session-form .group.distance', title: '거리와 시간은 버튼으로', body: '영법별로 25m씩 더하고 빼요. ‘평소 루틴’을 누르면 거리와 시간이 한 번에 채워지고, 몇 바퀴(50m)인지는 자동으로 세요. 지금 값을 평소 루틴으로 저장할 수도 있어요.' },
   { editor: true, target: '#session-form .group.feel .field', title: '물속에서 느낀 점', body: '메모 한 줄이면 충분해요. 어려웠던 점을 적어 두면 주간 복기 때 다시 보여 줘요.' },
   { view: 'week', offset: -1, target: '#focus-form', title: '주말엔 한 주 돌아보기', body: '지난주와 비교해 달라진 점을 적고, 다음 주에 집중할 연습을 1–2개 정해요. 여기서 정한 연습이 홈에 떠요.' },
   { view: 'records', target: '.records-top', title: '지난 기록 찾기', body: '‘호흡’, ‘킥판’처럼 검색하거나 연습 예정·통증 기록만 모아 볼 수 있어요.' },

@@ -327,6 +327,14 @@ test('계정 동기화: 다른 사람의 기록은 보이지 않는다', async (
   await assert.rejects(Cloud.syncOnce(conn(sb, { token: 'tok-other' }), S.normalizeState({ sessions: [session({ id: 'z', updatedAt: 1 })], reviews: {} }), null), e => e.code === 'permission');
 });
 
+test('바퀴 수: 한 바퀴 = 50m, 연습 예정은 세지 않음', () => {
+  assert.equal(S.laps(350), 7);
+  assert.equal(S.laps(275), 5.5);
+  assert.equal(S.laps(0), 0);
+  const list = [session({ id: 'a', strokes: { free: 250, back: 50, breast: 0, other: 0 } }), session({ id: 'b', status: '연습 예정', strokes: { free: 500, back: 0, breast: 0, other: 0 } })].map(S.normalizeSession);
+  assert.equal(S.totals(list).laps, 6);
+});
+
 test('계정 동기화: 오류를 알아듣게 알려준다', async () => {
   const sb = fakeSupabase();
   await assert.rejects(Cloud.syncOnce(conn(sb, { token: 'expired' }), base(), null), e => e.code === 'auth');

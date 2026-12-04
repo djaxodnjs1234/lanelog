@@ -4,6 +4,7 @@
 export const APP_ID = 'lanelog';
 export const SCHEMA_VERSION = 2;
 export const POOL_LENGTH = 25;
+export const LAP_LENGTH = 50; // 한 바퀴 = 25m 레인 왕복
 
 export const STATUSES = ['완료', '복습 필요', '진행 중', '연습 예정', '확인 필요'];
 export const STATUS_TONE = { '완료': 'green', '복습 필요': 'purple', '진행 중': 'blue', '연습 예정': 'gray', '확인 필요': 'orange' };
@@ -237,6 +238,9 @@ export function mergeStates(a, b) {
 
 export const isPerformed = s => s.status !== '연습 예정';
 
+/** 거리(m) → 바퀴 수 (소수 첫째 자리까지, 예: 275m → 5.5바퀴) */
+export const laps = meters => Math.round((meters / LAP_LENGTH) * 10) / 10;
+
 export function totals(list) {
   const t = { distance: 0, reps: 0, minutes: 0, count: 0, free: 0, back: 0, breast: 0, other: 0 };
   for (const s of list) {
@@ -244,6 +248,7 @@ export function totals(list) {
     t.distance += s.total; t.reps += s.reps; t.minutes += s.minutes; t.count += 1;
     for (const k of STROKE_KEYS) t[k] += s.strokes[k];
   }
+  t.laps = laps(t.distance);
   return t;
 }
 
