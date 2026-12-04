@@ -151,10 +151,39 @@ const initial = name => [...(name || '레')][0].toUpperCase();
 const KAKAO_SYMBOL = '<svg class="login-logo" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 3.3c-5.4 0-9.8 3.4-9.8 7.6 0 2.7 1.8 5.1 4.5 6.4l-1 3.6c-.1.3.3.6.6.4l4.3-2.8c.5.1.9.1 1.4.1 5.4 0 9.8-3.4 9.8-7.6S17.4 3.3 12 3.3z"/></svg>';
 const GOOGLE_G = '<svg class="login-logo" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>';
 
+const LOGIN_BUTTON = {
+  kakao: `<button type="button" class="btn lg block login kakao" data-login="kakao">${KAKAO_SYMBOL}<span>카카오로 시작하기</span></button>`,
+  google: `<button type="button" class="btn lg block login google" data-login="google">${GOOGLE_G}<span>Google로 시작하기</span></button>`,
+};
+
 function loginButtons({ note = true } = {}) {
-  return `<button type="button" class="btn lg block login kakao" data-login="kakao">${KAKAO_SYMBOL}<span>카카오로 시작하기</span></button>
-    <button type="button" class="btn lg block login google" data-login="google">${GOOGLE_G}<span>Google로 시작하기</span></button>
-    ${note ? '<p class="hint center">처음이면 바로 가입돼요. 비밀번호는 만들지 않아요.</p>' : ''}`;
+  const shown = Object.keys(PROVIDERS).filter(p => !enabledProviders || enabledProviders.includes(p));
+  if (!shown.length) return '<p class="hint center">로그인을 준비하고 있어요. 조금만 기다려 주세요.</p>';
+  return shown.map(p => LOGIN_BUTTON[p]).join('\n')
+    + (note ? '<p class="hint center">처음이면 바로 가입돼요. 비밀번호는 만들지 않아요.</p>' : '');
+}
+
+// ---------- 쓸 수 있는 로그인 방식: 서버에서 켠 것만 버튼으로 보인다 ----------
+const PROVIDERS_KEY = 'lanelog:providers';
+let enabledProviders = (() => {
+  try {
+    const v = JSON.parse(storage.getItem(PROVIDERS_KEY) || 'null');
+    return Array.isArray(v) ? v.filter(p => p in PROVIDERS) : null;
+  } catch { return null; }
+})();
+
+async function refreshProviders() {
+  if (!auth) return;
+  try {
+    const res = await fetch(`${cloud.url}/auth/v1/settings`, { headers: { apikey: cloud.key }, cache: 'no-store' });
+    if (!res.ok) return;
+    const ext = (await res.json())?.external || {};
+    const list = Object.keys(PROVIDERS).filter(p => ext[p] === true);
+    if (JSON.stringify(list) === JSON.stringify(enabledProviders)) return;
+    enabledProviders = list;
+    storage.setItem(PROVIDERS_KEY, JSON.stringify(list));
+    for (const box of document.querySelectorAll('.login-buttons')) box.innerHTML = loginButtons({ note: !box.classList.contains('compact') });
+  } catch { /* 인터넷이 안 되면 지난번 목록 그대로 */ }
 }
 
 // ---------- 저장 ----------
@@ -1165,6 +1194,7 @@ async function goLanding(message = '') {
   render();
   window.scrollTo(0, 0);
   if (message) snack(message);
+  refreshProviders();
 }
 
 function handleExpired() {
@@ -1830,6 +1860,7 @@ if (session) {
 } else mode = 'landing';
 render();
 if (bootMessage) snack(bootMessage);
+if (!session) refreshProviders();
 if (session) {
   if (wantsNew) openEditor(newSessionFor(S.today()), { isNew: true });
   runSync();
