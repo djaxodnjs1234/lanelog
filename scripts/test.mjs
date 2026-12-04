@@ -26,6 +26,13 @@ test('날짜 도우미: 월요일 시작 주', () => {
   assert.equal(S.longDate('2026-11-24'), '11월 24일 (화)');
 });
 
+test('새 기록 id: 12자, 서버 키로 쓸 수 있는 문자만', () => {
+  const ids = new Set(Array.from({ length: 2000 }, () => S.newId()));
+  assert.equal(ids.size, 2000);
+  for (const id of ids) assert.match(id, /^[A-Za-z0-9_-]{12}$/);
+  assert.equal(S.safeId(S.newId()).length, 12);
+});
+
 test('정규화: 총 거리는 영법 합계, 증상이 있으면 확인 필요', () => {
   const s = S.normalizeSession(session({ total: 9999, symptoms: '어깨 뻐근함', status: '완료' }));
   assert.equal(s.total, 250);

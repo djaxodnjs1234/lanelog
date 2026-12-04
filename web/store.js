@@ -88,9 +88,12 @@ export function blankState() {
   return { sessions: [], reviews: {}, deleted: {}, settings: defaultSettings(), consent: defaultConsent() };
 }
 
+/** 기록 id: 영문·숫자·_- 12자 (72비트 무작위). 서버에 키로 두 번(표와 색인) 저장되므로 짧게 둔다. */
 export function newId() {
-  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
-  return 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+  const bytes = new Uint8Array(9);
+  if (globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(bytes);
+  else for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_');
 }
 
 export function newSession(date = today(), now = Date.now()) {
