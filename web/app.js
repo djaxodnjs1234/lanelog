@@ -280,7 +280,7 @@ function renderLanding() {
     </div>
     <section class="features" aria-label="레인로그로 할 수 있는 것">
       ${[
-        ['clock', '수영 끝나고 1분 기록', '영법별 거리와 시간은 버튼으로, 평소 루틴은 한 번에 채워요. 메모와 어려웠던 점도 짧게 남겨요.'],
+        ['clock', '수영 끝나고 1분 기록', '영법별 거리와 시간은 버튼으로, 평소 루틴은 한 번에 채워요. 오늘 어땠는지는 메모 한 줄이면 돼요.'],
         ['calendar', '주간 복기', '지난주와 거리·횟수를 비교하고, 다음 주에 집중할 연습을 정하면 홈 화면에 띄워 줘요.'],
         ['cloud', '휴대폰과 PC 어디서나', '같은 계정으로 로그인하면 기록이 자동으로 맞춰져요. 수영장에서 인터넷이 안 돼도 기록돼요.'],
       ].map(([ic, t, d]) => `<div class="feature"><span class="soft-icon">${icon(ic)}</span><div><strong>${t}</strong><p>${d}</p></div></div>`).join('')}
@@ -357,7 +357,7 @@ function welcomeCard() {
   return `<section class="card welcome">
     <div class="welcome-art" aria-hidden="true">${poolArt()}</div>
     <h2>첫 기록을 남겨 볼까요?</h2>
-    <p>수영을 마치고 거리와 시간만 적어도 충분해요.<br>메모나 어려웠던 점은 생각날 때 더하면 돼요.</p>
+    <p>수영을 마치고 거리와 시간만 적어도 충분해요.<br>메모는 생각날 때 더하면 돼요.</p>
     <button class="btn primary lg" data-action="new">${icon('plus')}첫 연습 기록하기</button>
     <button class="btn text" data-action="tour">${icon('play')}사용법 둘러보기</button>
   </section>`;
@@ -464,7 +464,7 @@ function viewRecords() {
     return `<div class="empty card">${icon('book')}<strong>아직 남긴 기록이 없어요</strong><p>오늘 물속에서 느낀 점부터 가볍게 남겨 보세요.</p><button class="btn primary" data-action="new">${icon('plus')}첫 연습 기록하기</button></div>`;
   }
   return `<div class="records-top">
-      <div class="search-field">${icon('search')}<input id="search" type="search" enterkeyhint="search" autocomplete="off" placeholder="어려웠던 점, 호흡, 메모 검색" value="${esc(search)}" aria-label="기록 검색"></div>
+      <div class="search-field">${icon('search')}<input id="search" type="search" enterkeyhint="search" autocomplete="off" placeholder="메모 검색" value="${esc(search)}" aria-label="기록 검색"></div>
       <div class="chip-scroll" role="toolbar" aria-label="기록 필터">
         ${['', '연습 예정', '확인 필요'].map(st => `<button class="chip${filterStatus === st ? ' on' : ''}" data-filter-status="${st}" aria-pressed="${filterStatus === st}">${st || '전체'}</button>`).join('')}
       </div>
@@ -540,10 +540,10 @@ function viewWeek() {
 }
 
 function reviewForm(ws, r, list) {
-  const notes = list.filter(s => S.isPerformed(s) && (s.difficulty || s.symptoms));
+  const notes = list.filter(s => S.isPerformed(s) && (s.memo || s.difficulty || s.symptoms));
   return `<form id="review-form" class="card form-card" data-week="${ws}" autocomplete="off">
     <div class="card-head"><h3>${icon('note')}한 주 돌아보기</h3><span class="save-hint" aria-live="polite">자동 저장</span></div>
-    ${notes.length ? `<div class="ref-box"><span class="ref-title">이 주 기록에 남긴 어려웠던 점</span>${notes.map(s => `<button type="button" class="ref-item" data-detail="${esc(s.id)}"><b>${S.shortDate(s.date)}</b><span class="grow">${esc(s.difficulty || '(통증·불편함 기록)')}</span>${s.symptoms ? pill('확인 필요') : ''}</button>`).join('')}</div>` : ''}
+    ${notes.length ? `<div class="ref-box"><span class="ref-title">이 주 기록에 남긴 메모</span>${notes.map(s => `<button type="button" class="ref-item" data-detail="${esc(s.id)}"><b>${S.shortDate(s.date)}</b><span class="grow">${esc(s.memo || s.difficulty || '(통증·불편함 기록)')}</span>${s.symptoms ? pill('확인 필요') : ''}</button>`).join('')}</div>` : ''}
     <label class="field"><span class="label">지난주와 달라진 점</span><textarea class="input" name="changes" rows="3" maxlength="3000" placeholder="예: 3스트로크 호흡이 조금 편해졌어요">${esc(r.changes)}</textarea></label>
     <label class="field"><span class="label">어려웠던 점 · 다음에 기억할 점</span><textarea class="input" name="summary" rows="3" maxlength="3000" placeholder="예: 50m 후반에 호흡이 급해졌어요">${esc(r.summary)}</textarea></label>
     <div class="field"><span class="label">세 가지는 어땠나요?</span>
@@ -813,7 +813,7 @@ function queueDraft(form) {
   clearTimeout(draftTimer);
   draftTimer = setTimeout(() => {
     if (!form.isConnected || demoBackup) return;
-    try { storage.setItem(DRAFT_KEY, JSON.stringify({ id: form.dataset.id, isNew: form.dataset.new === '1', savedAt: Date.now(), values: readSessionForm(form) })); } catch { /* 무시 */ }
+    try { storage.setItem(DRAFT_KEY, JSON.stringify({ id: form.dataset.id, isNew: form.dataset.new === '1', merged: form.dataset.merged === '1', savedAt: Date.now(), values: readSessionForm(form) })); } catch { /* 무시 */ }
   }, 400);
 }
 
@@ -826,8 +826,14 @@ function openEditor(base, { isNew } = {}) {
     s = { ...base, ...draft.values, id: isNew ? draft.id : base.id };
     restored = true;
   }
+  // 예전 기록의 어려웠던 점·호흡·발차기는 메모에 합쳐서 보여 주고, 저장하면 메모 하나로 정리한다
+  let merged = restored && draft.merged === true;
+  if (!restored && legacyNotes(s)) {
+    s = { ...s, memo: [s.memo, legacyNotes(s)].filter(Boolean).join('\n') };
+    merged = true;
+  }
   const t = S.today(), y = S.addDays(t, -1), rt = routineTotal();
-  const html = `<form id="session-form" class="sheet-form" data-id="${esc(s.id)}" data-new="${isNew ? 1 : 0}" novalidate>
+  const html = `<form id="session-form" class="sheet-form" data-id="${esc(s.id)}" data-new="${isNew ? 1 : 0}" data-merged="${merged ? 1 : 0}" novalidate>
     <header class="sheet-bar"><button type="button" class="icon-btn" data-action="close-sheet" aria-label="닫기">${icon('close')}</button><h2>${isNew ? '연습 기록하기' : '기록 수정'}</h2><span class="bar-spacer"></span></header>
     <div class="sheet-body">
       <section class="group">
@@ -847,11 +853,8 @@ function openEditor(base, { isNew } = {}) {
           <input id="f-rpe" class="range" type="range" name="rpe" min="1" max="10" step="1" value="${s.rpe}"><div class="range-scale"><span>쉬움</span><span>힘듦</span></div></div>
       </section>
       <section class="group feel">
-        <h3>물속에서 느낀 점 <small>선택</small></h3>
-        <div class="field"><label class="label" for="f-memo">메모</label><textarea class="input" id="f-memo" name="memo" rows="3" maxlength="5000" placeholder="기억하고 싶은 내용">${esc(s.memo)}</textarea></div>
-        <div class="field"><label class="label" for="f-breath">호흡</label><input class="input" id="f-breath" name="breath" maxlength="1000" value="${esc(s.breath)}" placeholder="예: 오른쪽, 3스트로크에 한 번" enterkeyhint="done">
-          <div class="chips quick">${['오른쪽', '왼쪽', '양쪽', '2스트로크', '3스트로크'].map(v => `<button type="button" class="chip small" data-append="${v}">+ ${v}</button>`).join('')}</div></div>
-        <div class="field"><label class="label" for="f-difficulty">어려웠던 점</label><textarea class="input" id="f-difficulty" name="difficulty" rows="3" maxlength="5000" placeholder="어느 구간에서, 어떤 동작이 어려웠나요?">${esc(s.difficulty)}</textarea></div>
+        <h3><label for="f-memo">메모</label> <small>선택</small></h3>
+        <div class="field"><textarea class="input" id="f-memo" name="memo" rows="4" maxlength="5000" placeholder="오늘 어땠나요? 잘된 점, 어려웠던 점, 다음에 해 볼 것">${esc(s.memo)}</textarea></div>
       </section>
       ${symptomsAllowed() ? `<details class="group symptoms"${s.symptoms ? ' open' : ''}><summary>${icon('info')}통증이나 불편함이 있었나요?</summary>
         <textarea class="input" name="symptoms" rows="3" maxlength="2000" placeholder="느낀 그대로 적어 주세요. 없으면 비워 두세요." aria-label="통증이나 불편함">${esc(s.symptoms)}</textarea>
@@ -867,6 +870,7 @@ function openEditor(base, { isNew } = {}) {
   }
 }
 
+const legacyNotes = s => [['어려웠던 점', s.difficulty], ['호흡', s.breath], ['발차기', s.kick]].filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`).join('\n');
 const lapsText = total => (total ? ` · ${num(S.laps(total))}바퀴` : '');
 const routineLabel = () => `${icon('repeat')}평소 루틴 ${dist(routineTotal())}${state.settings.routine.minutes ? ` · ${state.settings.routine.minutes}분` : ''}`;
 
@@ -882,8 +886,6 @@ function readSessionForm(f) {
     reps: Math.round(total / S.POOL_LENGTH),
     minutes: toInt(d.get('minutes')),
     rpe: Math.min(10, Math.max(1, toInt(d.get('rpe')) || 5)),
-    breath: text(d.get('breath')),
-    difficulty: text(d.get('difficulty')),
     memo: text(d.get('memo')),
     symptoms: text(d.get('symptoms')),
   };
@@ -903,8 +905,8 @@ function syncDateUI(f) {
 
 function validateSession(v) {
   if (!S.isValidDate(v.date)) return '날짜를 확인해 주세요.';
-  const hasAny = v.date > S.today() || v.total || v.minutes || v.breath || v.difficulty || v.memo || v.symptoms;
-  if (!hasAny) return '거리나 시간, 느낀 점 중 하나는 남겨 주세요.';
+  const hasAny = v.date > S.today() || v.total || v.minutes || v.memo || v.symptoms;
+  if (!hasAny) return '거리나 시간, 메모 중 하나는 남겨 주세요.';
   return '';
 }
 
@@ -920,10 +922,11 @@ function submitSession(f) {
   const isNew = f.dataset.new === '1';
   const now = Date.now();
   const planned = v.date > S.today();
+  const legacy = f.dataset.merged === '1' ? { difficulty: '', breath: '', kick: '' } : {}; // 메모로 합쳤으니 비운다
   commit(next => {
     const i = next.sessions.findIndex(x => x.id === v.id);
     const prev = i >= 0 ? next.sessions[i] : { ...S.newSession(v.date, now), id: v.id };
-    const s = { ...prev, ...v, status: v.symptoms ? '확인 필요' : planned ? '연습 예정' : '완료', updatedAt: now };
+    const s = { ...prev, ...v, ...legacy, status: v.symptoms ? '확인 필요' : planned ? '연습 예정' : '완료', updatedAt: now };
     if (i >= 0) next.sessions[i] = s; else next.sessions.push(s);
     delete next.deleted[v.id];
   }, { render: false });
@@ -944,8 +947,8 @@ function openDetail(id) {
   const s = state.sessions.find(x => x.id === id);
   if (!s) return;
   const sink = s.sink !== '미확인' ? S.SINK_LEVELS.find(x => x.value === s.sink)?.label : '';
-  // 신경 쓴 부분·다리 가라앉음·발차기는 예전 기록에만 있다 (기록 화면에서는 뺐다)
-  const rows = [['메모', s.memo], ['호흡', s.breath], ['어려웠던 점', s.difficulty], ['신경 쓴 부분', s.tags.join(' · ')], ['다리 가라앉음', sink], ['발차기', s.kick]].filter(([, v]) => v);
+  // 메모 말고는 예전 기록에만 있는 항목이다 (기록 화면에서는 뺐다)
+  const rows = [['메모', s.memo], ['어려웠던 점', s.difficulty], ['호흡', s.breath], ['신경 쓴 부분', s.tags.join(' · ')], ['다리 가라앉음', sink], ['발차기', s.kick]].filter(([, v]) => v);
   const html = `<div class="sheet-wrap">
     <header class="sheet-bar"><button type="button" class="icon-btn" data-action="close-sheet" aria-label="닫기">${icon('close')}</button><h2>${S.longDate(s.date)}</h2><button type="button" class="icon-btn" data-action="edit-session" data-id="${esc(s.id)}" aria-label="기록 수정">${icon('edit')}</button></header>
     <div class="sheet-body">
@@ -1335,20 +1338,20 @@ async function importBackup(file) {
 
 function demoState() {
   const ws = S.startOfWeek(S.today()), t = S.today(), now = Date.now();
-  const mk = (offset, free, back, breast, minutes, memo, difficulty, extra = {}) => {
+  const mk = (offset, free, back, breast, minutes, memo, extra = {}) => {
     const date = S.addDays(ws, offset);
     const strokes = { free, back, breast, other: 0 };
     const total = free + back + breast;
-    return { ...S.newSession(date, now - (14 - offset) * 3600000), strokes, total, reps: Math.round(total / 25), minutes, status: date > t ? '연습 예정' : '완료', memo, difficulty, breath: '오른쪽, 3스트로크에 한 번', ...extra };
+    return { ...S.newSession(date, now - (14 - offset) * 3600000), strokes, total, reps: Math.round(total / 25), minutes, status: date > t ? '연습 예정' : '완료', memo, ...extra };
   };
   const sessions = [
-    mk(-12, 200, 50, 0, 45, '처음으로 쉬지 않고 두 바퀴', '호흡할 때 고개가 많이 들려서 다리가 가라앉았어요.'),
-    mk(-10, 250, 50, 25, 50, '', '배영에서 똑바로 가기가 어려웠어요.', { rpe: 6 }),
-    mk(-7, 250, 0, 0, 45, '레인이 붐벼서 자유형만', '후반 50m에서 호흡 간격이 짧아졌어요.'),
-    mk(-5, 300, 50, 0, 50, '킥판 잡고 발차기 4바퀴', '무릎이 많이 굽혀졌어요.', { rpe: 6 }),
-    mk(-3, 250, 50, 25, 50, '', '팔 동작과 발차기 리듬을 맞추기 어려웠어요.', { rpe: 7 }),
-    mk(0, 300, 50, 0, 50, '물속에서 코로 천천히 내쉬는 게 핵심', '3스트로크 호흡으로 처음 25m를 끝까지 갔어요.', { rpe: 6, reflection: '다음엔 50m 도전' }),
-    mk(2, 300, 50, 0, 50, '', '', { breath: '' }),
+    mk(-12, 200, 50, 0, 45, '처음으로 쉬지 않고 두 바퀴. 호흡할 때 고개가 들려서 다리가 가라앉았어요.'),
+    mk(-10, 250, 50, 25, 50, '배영에서 똑바로 가기가 어려웠어요.', { rpe: 6 }),
+    mk(-7, 250, 0, 0, 45, '레인이 붐벼서 자유형만. 후반 50m에서 호흡 간격이 짧아졌어요.'),
+    mk(-5, 300, 50, 0, 50, '킥판 잡고 발차기 4바퀴. 무릎이 많이 굽혀졌어요.', { rpe: 6 }),
+    mk(-3, 250, 50, 25, 50, '팔 동작과 발차기 리듬을 맞추기 어려웠어요.', { rpe: 7 }),
+    mk(0, 300, 50, 0, 50, '3스트로크 호흡으로 처음 25m를 끝까지! 물속에서 코로 천천히 내쉬는 게 핵심', { rpe: 6, reflection: '다음엔 50m 도전' }),
+    mk(2, 300, 50, 0, 50, ''),
   ].filter(s => s.date <= S.addDays(t, 3));
   const prev = S.addDays(ws, -7);
   const review = {
@@ -1397,7 +1400,7 @@ const TOUR_STEPS = [
   { view: 'home', target: '.focus-card', title: '이번 주 집중 연습', body: '주말 복기에서 정한 연습 포인트가 여기 떠요. 수영 가기 전에 한 번 보고 가세요.' },
   { view: 'home', target: () => (isWide() ? '.nav .nav-cta' : '#fab'), title: '수영 끝나고 1분 기록', body: '이 버튼을 누르면 바로 기록을 시작해요.' },
   { editor: true, target: '#session-form .group.distance', title: '거리와 시간은 버튼으로', body: '영법별로 25m씩 더하고 빼요. ‘평소 루틴’을 누르면 거리와 시간이 한 번에 채워지고, 몇 바퀴(50m)인지는 자동으로 세요. 지금 값을 평소 루틴으로 저장할 수도 있어요.' },
-  { editor: true, target: '#session-form .group.feel .field', title: '물속에서 느낀 점', body: '메모 한 줄이면 충분해요. 어려웠던 점을 적어 두면 주간 복기 때 다시 보여 줘요.' },
+  { editor: true, target: '#session-form .group.feel .field', title: '메모 한 줄', body: '잘된 점, 어려웠던 점, 다음에 해 볼 것을 한 줄만 적어도 충분해요. 주간 복기 때 다시 보여 줘요.' },
   { view: 'week', offset: -1, target: '#focus-form', title: '주말엔 한 주 돌아보기', body: '지난주와 비교해 달라진 점을 적고, 다음 주에 집중할 연습을 1–2개 정해요. 여기서 정한 연습이 홈에 떠요.' },
   { view: 'records', target: '.records-top', title: '지난 기록 찾기', body: '‘호흡’, ‘킥판’처럼 검색하거나 연습 예정·통증 기록만 모아 볼 수 있어요.' },
   { view: 'home', final: true, title: '이제 직접 눌러 보세요',
@@ -1522,8 +1525,7 @@ function tourSession() {
   s.total = routineTotal();
   s.reps = Math.round(s.total / S.POOL_LENGTH);
   s.minutes = rt.minutes;
-  s.memo = '쉬지 않고 네 바퀴';
-  s.breath = '오른쪽, 3스트로크';
+  s.memo = '쉬지 않고 네 바퀴. 오른쪽 3스트로크 호흡이 편해졌어요.';
   return s;
 }
 
@@ -1598,14 +1600,6 @@ document.addEventListener('click', async e => {
     return;
   }
 
-  const append = e.target.closest('[data-append]');
-  if (append) {
-    const input = append.closest('form').elements.breath;
-    const v = append.dataset.append;
-    if (!input.value.includes(v)) input.value = input.value.trim() ? `${input.value.trim()}, ${v}` : v;
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-    return;
-  }
 
   const fs = e.target.closest('[data-filter-status]');
   if (fs) { filterStatus = fs.dataset.filterStatus; setFilterChips(); return; }
