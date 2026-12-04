@@ -429,6 +429,9 @@ textarea.input { min-height: 84px; line-height: 1.6; resize: vertical; }
 .step-input > span { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); font-size: 14px; color: var(--muted); pointer-events: none; }
 .total-line { display: flex; justify-content: space-between; align-items: baseline; margin-top: 8px; padding-top: 12px; border-top: 1px dashed var(--line-strong); font-weight: 800; }
 .total-line b { font-size: 24px; font-variant-numeric: tabular-nums; }
+.routine-save { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; margin-top: 6px; font-size: 14px; }
+.routine-save svg { width: 16px; height: 16px; }
+#plan-hint { margin: 8px 0 0; }
 
 .range { width: 100%; height: 32px; accent-color: var(--primary); }
 .rpe-out { font-size: 15px; font-weight: 800; color: var(--primary); }

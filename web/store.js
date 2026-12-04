@@ -71,7 +71,7 @@ export const longDate = iso => `${Number(iso.slice(5, 7))}월 ${Number(iso.slice
 export function defaultSettings() {
   return {
     name: '',
-    routine: { free: 250, back: 0, breast: 0, other: 0, minutes: 30 },
+    routine: { free: 250, back: 0, breast: 0, other: 0, minutes: 50 },
     baseline: { free: '', back: '', breast: '' },
     updatedAt: 0,
   };
