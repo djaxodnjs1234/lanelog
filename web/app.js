@@ -3,6 +3,7 @@ import * as S from './store.js';
 import * as Cloud from './cloud.js';
 import { createAuth, parseRedirect, AUTH_KEY, PROVIDERS } from './auth.js';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
+import { GUIDES } from './guide.js';
 
 const APP_VERSION = '1.1.0';
 const BUILD = '__BUILD__';
@@ -67,6 +68,12 @@ const num = n => Number(n || 0).toLocaleString('ko-KR');
 const dist = m => (m >= 10000 ? `${(m / 1000).toFixed(1).replace(/\.0$/, '')}km` : `${num(m)}m`);
 const toInt = v => Math.max(0, Math.round(Number(v) || 0));
 const text = v => String(v ?? '').trim();
+// 바퀴 수는 설정의 '한 바퀴 기준'(50m 또는 25m)으로 센다
+const lapLength = () => state.settings.lap;
+const totals = list => S.totals(list, lapLength());
+// 홈 인사와 설정의 이름: 직접 고친 이름이 없으면 로그인한 계정 이름
+const accountName = () => (session && !demoBackup ? session.user.name || '' : '');
+const displayName = () => state.settings.name || accountName();
 const routineTotal = () => S.STROKE_KEYS.reduce((a, k) => a + state.settings.routine[k], 0);
 const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const isTypingInMain = () => {
@@ -295,7 +302,7 @@ function previewHTML() {
   state = demoState();
   try {
     const ws = S.startOfWeek(S.today());
-    const a = S.totals(S.sessionsInWeek(state, ws)), b = S.totals(S.sessionsInWeek(state, S.addDays(ws, -7)));
+    const a = totals(S.sessionsInWeek(state, ws)), b = totals(S.sessionsInWeek(state, S.addDays(ws, -7)));
     return `<div class="preview-frame"><div class="preview-screen">${weekCard(ws, a, b)}${focusCard(ws)}</div></div>`;
   } finally {
     state = real;
@@ -335,9 +342,9 @@ async function login(provider, btn) {
 
 function viewHome() {
   const t = S.today(), ws = S.startOfWeek(t);
-  const a = S.totals(S.sessionsInWeek(state, ws));
-  const b = S.totals(S.sessionsInWeek(state, S.addDays(ws, -7)));
-  const name = state.settings.name;
+  const a = totals(S.sessionsInWeek(state, ws));
+  const b = totals(S.sessionsInWeek(state, S.addDays(ws, -7)));
+  const name = displayName();
   const out = [`<div class="greeting"><p>${S.longDate(t)}</p><h2>${name ? `${esc(name)}님, ` : ''}오늘도 한 레인씩</h2></div>`];
   if (installPrompt && !demoBackup && !isStandalone() && storage.getItem('lanelog:install-dismissed') !== '1') out.push(installCard());
   const draft = loadDraft();
@@ -368,7 +375,7 @@ function todayCard(t) {
   const done = todays.filter(S.isPerformed);
   const planned = todays.filter(s => !S.isPerformed(s));
   if (done.length) {
-    const tt = S.totals(done);
+    const tt = totals(done);
     return `<section class="card today-card done"><span class="today-icon">${icon('check')}</span><div class="grow"><strong>오늘 ${dist(tt.distance)} 수영했어요</strong><small>${tt.minutes ? `${num(tt.minutes)}분 · ` : ''}${done.length > 1 ? `${done.length}번 기록` : '수고했어요!'}</small></div><button class="btn tonal small" data-detail="${esc(done[0].id)}">보기</button></section>`;
   }
   const r = routineTotal();
@@ -398,16 +405,16 @@ function dayBars(ws) {
   const t = S.today();
   const days = Array.from({ length: 7 }, (_, i) => {
     const d = S.addDays(ws, i), list = state.sessions.filter(s => s.date === d);
-    return { d, i, tot: S.totals(list), planned: list.some(s => !S.isPerformed(s)) };
+    return { d, i, tot: totals(list), planned: list.some(s => !S.isPerformed(s)) };
   });
   const max = Math.max(250, ...days.map(x => x.tot.distance));
   return `<div class="bars days" role="img" aria-label="요일별 거리">${days.map(x => `<div class="bar-col${x.d === t ? ' is-today' : ''}"><div class="bar-track">${stackBar(x.tot, max)}${x.planned && !x.tot.distance ? '<i class="plan-dot"></i>' : ''}</div><span class="bar-label">${S.WEEKDAY_NAMES[x.i]}</span></div>`).join('')}</div>`;
 }
 
 function focusCard(ws) {
-  const items = (state.reviews[S.addDays(ws, -7)]?.focus || []).filter(f => f.title);
+  const items = (state.reviews[S.addDays(ws, -7)]?.focus || []).filter(f => f.title || f.memo);
   const body = items.length
-    ? `<div class="focus-list">${items.map((f, i) => `<div class="focus-item"><span class="focus-num">${i + 1}</span><div class="grow"><strong>${esc(f.title)}</strong>${f.memo ? `<p>${esc(f.memo)}</p>` : ''}</div>${pill(f.status)}</div>`).join('')}</div>`
+    ? `<div class="focus-list">${items.map((f, i) => `<div class="focus-item"><span class="focus-num">${i + 1}</span><div class="grow"><strong>${esc(focusText(f))}</strong></div></div>`).join('')}</div>`
     : `<p class="muted small">지난주 복기에서 이번 주에 집중할 연습을 정해 두면, 수영 가기 전에 여기서 바로 확인할 수 있어요.</p><button class="btn tonal small" data-action="go-week" data-offset="-1">지난주 복기하기</button>`;
   return `<section class="card focus-card"><div class="card-head"><h3>${icon('target')}이번 주 집중 연습</h3>${items.length ? `<button class="text-link" data-action="go-week" data-offset="-1">바꾸기</button>` : ''}</div>${body}</section>`;
 }
@@ -424,9 +431,9 @@ function coreCard() {
   const rows = S.CORES.map(c => {
     const a = latestAssessment(c.key);
     const label = a ? S.ASSESSMENTS.find(x => x.value === a.value).label : '아직 모름';
-    return `<div class="core-row"><span class="soft-icon">${icon(c.icon)}</span><div class="grow"><strong>${c.title}</strong><small>${esc(a?.note || c.hint)}</small></div><span class="pill ${a ? ASSESS_TONE[a.value] : 'gray'}">${label}</span></div>`;
+    return `<button class="core-row" data-action="guide" data-core="${c.key}" aria-label="${c.title} 바른 자세 보기"><span class="soft-icon">${icon(c.icon)}</span><span class="grow"><strong>${c.title}</strong><small>${esc(a?.note || c.hint)}</small></span><span class="pill ${a ? ASSESS_TONE[a.value] : 'gray'}">${label}</span></button>`;
   }).join('');
-  return `<section class="card"><div class="card-head"><h3>${icon('wave')}집중하고 있는 세 가지</h3></div><div class="core-list">${rows}</div><p class="foot-note">주간 복기에서 직접 느낀 변화를 고르면 여기에 표시돼요.</p></section>`;
+  return `<section class="card"><div class="card-head"><h3>${icon('wave')}집중하고 있는 세 가지</h3></div><div class="core-list">${rows}</div><p class="foot-note">항목을 누르면 바른 자세를 볼 수 있어요. 주간 복기에서 고른 변화가 여기에 표시돼요.</p></section>`;
 }
 
 const strokeSummary = s => S.STROKES.filter(x => s.strokes[x.key]).map(x => `${x.name} ${num(s.strokes[x.key])}m`).join(' · ');
@@ -480,7 +487,7 @@ function recordsResults() {
   if (!list.length) {
     return `<div class="empty">${icon('search')}<p>조건에 맞는 기록이 없어요.</p><button class="btn tonal small" data-action="clear-filter">필터 지우기</button></div>`;
   }
-  const t = S.totals(list);
+  const t = totals(list);
   const filtered = q || filterStatus;
   const groups = new Map();
   for (const s of list) {
@@ -490,7 +497,7 @@ function recordsResults() {
   }
   return `<p class="result-summary">${filtered ? `${list.length}개 찾음` : `전체 ${list.length}개`} · 누적 ${dist(t.distance)} · ${num(t.minutes)}분</p>` +
     [...groups].map(([month, items]) => {
-      const mt = S.totals(items);
+      const mt = totals(items);
       return `<section class="month"><h3 class="month-head"><span>${month.slice(0, 4)}년 ${Number(month.slice(5))}월</span><small>${mt.count}회 · ${dist(mt.distance)}</small></h3><div class="card flush record-list">${items.map(recordRow).join('')}</div></section>`;
     }).join('');
 }
@@ -514,11 +521,11 @@ function weekName(offset) {
 function viewWeek() {
   const ws = currentWeekStart(), we = S.addDays(ws, 6), t = S.today();
   const list = S.sessionsInWeek(state, ws);
-  const a = S.totals(list), b = S.totals(S.sessionsInWeek(state, S.addDays(ws, -7)));
+  const a = totals(list), b = totals(S.sessionsInWeek(state, S.addDays(ws, -7)));
   const r = S.normalizeReview(state.reviews[ws]);
   const rel = weekName(weekOffset);
   const days = Array.from({ length: 7 }, (_, i) => {
-    const d = S.addDays(ws, i), ss = list.filter(s => s.date === d), tt = S.totals(ss);
+    const d = S.addDays(ws, i), ss = list.filter(s => s.date === d), tt = totals(ss);
     const cls = [d === t && 'is-today', tt.distance && 'has', ss.length && !tt.count && 'planned'].filter(Boolean).join(' ');
     return `<button class="day ${cls}" data-day="${d}" aria-label="${S.longDate(d)} ${ss.length ? `${num(tt.distance)}m` : '기록 없음, 새 기록'}"><span>${S.WEEKDAY_NAMES[i]}</span><b>${Number(d.slice(8))}</b><small>${tt.distance ? num(tt.distance) : ss.length ? '예정' : '+'}</small></button>`;
   }).join('');
@@ -531,7 +538,7 @@ function viewWeek() {
     </div>
     ${weekOffset !== 0 ? `<button class="btn text small back-today" data-action="week-today">${icon('calendar')}이번 주로 돌아가기</button>` : ''}
     <div class="day-strip">${days}</div>
-    <section class="card stats-grid">${stat('거리', 'distance', 'm')}${stat('연습', 'count', '회')}${stat('시간', 'minutes', '분')}${stat('바퀴 · 50m', 'laps', '바퀴')}</section>
+    <section class="card stats-grid">${stat('거리', 'distance', 'm')}${stat('연습', 'count', '회')}${stat('시간', 'minutes', '분')}${stat(`바퀴 · ${lapLength()}m`, 'laps', '바퀴')}</section>
     ${list.length ? `<section class="card list-card"><div class="card-head"><h3>${icon('book')}${rel} 기록</h3></div><div class="record-list">${list.map(recordRow).join('')}</div></section>` : ''}
     ${reviewForm(ws, r, list)}
     ${focusForm(ws, r)}
@@ -549,7 +556,7 @@ function reviewForm(ws, r, list) {
     <div class="field"><span class="label">세 가지는 어땠나요?</span>
       ${S.CORES.map(c => {
         const a = r.assessments[c.key];
-        return `<div class="assess"><div class="assess-head">${icon(c.icon)}<strong>${c.title}</strong></div><div class="chips" role="radiogroup" aria-label="${c.title}">${S.ASSESSMENTS.map(x => chipRadio(`assess-${c.key}`, x.value, x.label, a.value === x.value)).join('')}</div><input class="input small" name="note-${c.key}" maxlength="1000" placeholder="그렇게 느낀 이유 (선택)" value="${esc(a.note)}" aria-label="${c.title} 메모"></div>`;
+        return `<div class="assess"><div class="assess-head">${icon(c.icon)}<strong>${c.title}</strong><button type="button" class="guide-btn" data-action="guide" data-core="${c.key}">${icon('info')}바른 자세</button></div><div class="chips" role="radiogroup" aria-label="${c.title}">${S.ASSESSMENTS.map(x => chipRadio(`assess-${c.key}`, x.value, x.label, a.value === x.value)).join('')}</div><input class="input small" name="note-${c.key}" maxlength="1000" placeholder="그렇게 느낀 이유 (선택)" value="${esc(a.note)}" aria-label="${c.title} 메모"></div>`;
       }).join('')}
     </div>
     <label class="switch-row"><input type="checkbox" name="done"${r.done ? ' checked' : ''}><span class="switch" aria-hidden="true"></span><span>이 주 복기를 마쳤어요</span></label>
@@ -564,9 +571,7 @@ function focusForm(ws, r) {
     ${[0, 1].map(i => {
       const f = r.focus[i];
       return `<div class="focus-edit"><span class="focus-num">${i + 1}</span><div class="grow">
-        <input class="input title-input" name="title-${i}" maxlength="100" placeholder="${i ? '두 번째 연습 (선택)' : '예: 3스트로크마다 호흡하기'}" value="${esc(f.title)}" aria-label="집중 연습 ${i + 1}">
-        <textarea class="input" name="memo-${i}" rows="2" maxlength="2000" placeholder="방법이나 확인하고 싶은 점" aria-label="집중 연습 ${i + 1} 메모">${esc(f.memo)}</textarea>
-        <div class="chips small" role="radiogroup" aria-label="집중 연습 ${i + 1} 진행 상태">${S.FOCUS_STATUSES.map(st => chipRadio(`status-${i}`, st, st, f.status === st)).join('')}</div>
+        <textarea class="input title-input" name="title-${i}" rows="2" maxlength="300" data-example="${i}" placeholder="${focusExample(i)}" aria-label="집중 연습 ${i + 1}${i ? ' (선택)' : ''}">${esc(focusText(f))}</textarea>
       </div></div>`;
     }).join('')}
   </form>`;
@@ -583,7 +588,7 @@ function strokeCard(a) {
 function sixWeeks(ws) {
   const weeks = Array.from({ length: 6 }, (_, i) => {
     const w = S.addDays(ws, (i - 5) * 7);
-    return { w, t: S.totals(S.sessionsInWeek(state, w)) };
+    return { w, t: totals(S.sessionsInWeek(state, w)) };
   });
   const max = Math.max(250, ...weeks.map(x => x.t.distance));
   return `<section class="card"><div class="card-head"><h3>${icon('calendar')}최근 6주 거리</h3></div>
@@ -610,13 +615,15 @@ function viewSettings() {
   return `${top}
     <form id="settings-form" class="card form-card" autocomplete="off">
       <div class="card-head"><h3>${icon('user')}내 정보</h3><span class="save-hint" aria-live="polite">자동 저장</span></div>
-      <label class="field"><span class="label">이름</span><input class="input" name="name" maxlength="40" value="${esc(st.name)}" placeholder="홈 화면 인사에 표시돼요"></label>
+      <div class="field"><label class="label" for="f-name">이름</label>
+        <div class="name-row"><input class="input" id="f-name" name="name" maxlength="40" value="${esc(displayName())}" placeholder="홈 화면 인사에 표시돼요"${displayName() ? ' readonly' : ''}>${displayName() ? `<button type="button" class="btn tonal small" data-action="edit-name">${icon('edit')}수정</button>` : ''}</div>
+        ${st.name || !accountName() ? '' : `<p class="hint">${esc(PROVIDERS[session.user.provider] || '로그인한')} 계정 이름이에요. 홈 화면 인사에 표시돼요.</p>`}</div>
       <div class="field"><span class="label">평소 루틴</span><p class="hint">기록할 때 ‘평소 루틴’ 버튼을 누르면 이 값이 채워져요.</p>
         ${S.STROKES.map(s => stepperRow(s.key, s.name, rt[s.key], S.POOL_LENGTH, 'm', 'set')).join('')}
         ${stepperRow('minutes', '시간', rt.minutes, 5, '분', 'set')}
       </div>
-      <div class="field"><span class="label">나의 시작점</span><p class="hint">처음 시작할 때의 수준을 적어 두는 메모예요. 통계에는 들어가지 않아요.</p>
-        ${[['free', '자유형'], ['back', '배영'], ['breast', '평영']].map(([k, n]) => `<label class="inline-field"><span>${n}</span><input class="input" name="baseline-${k}" maxlength="40" value="${esc(st.baseline[k])}" placeholder="예: 25m"></label>`).join('')}
+      <div class="field"><span class="label">한 바퀴 기준</span><p class="hint">기록과 통계의 바퀴 수를 이 거리로 세요.</p>
+        <div class="chips" role="radiogroup" aria-label="한 바퀴 기준">${[[50, '50m (왕복)'], [25, '25m (편도)']].map(([v, l]) => chipRadio('lap', v, l, st.lap === v)).join('')}</div>
       </div>
     </form>
     ${demoBackup ? '' : `<section class="card"><div class="card-head"><h3>${icon('download')}백업</h3></div>
@@ -871,7 +878,17 @@ function openEditor(base, { isNew } = {}) {
 }
 
 const legacyNotes = s => [['어려웠던 점', s.difficulty], ['호흡', s.breath], ['발차기', s.kick]].filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`).join('\n');
-const lapsText = total => (total ? ` · ${num(S.laps(total))}바퀴` : '');
+const lapsText = total => (total ? ` · ${num(S.laps(total, lapLength()))}바퀴` : '');
+// 다음 주 집중 연습: 예전 기록의 메모는 제목 뒤에 붙여 한 칸으로 보여 준다
+const focusText = f => [f.title, f.memo.replace(/\s*\n\s*/g, ' ')].filter(Boolean).join(' · ');
+const FOCUS_EXAMPLES = ['2바퀴 연속으로 가기', '몸에 힘 빼고 가기', '평영 발차기 4바퀴', '플립턴 연습하기', '양쪽 호흡으로 25m 가기'];
+let exampleTick = 0;
+const focusExample = i => `예: ${FOCUS_EXAMPLES[(exampleTick + i * 2) % FOCUS_EXAMPLES.length]}`;
+// 비어 있는 칸의 예시를 3초마다 바꿔 보여 준다 (입력 중인 칸은 그대로)
+setInterval(() => {
+  exampleTick += 1;
+  for (const el of $$('textarea[data-example]')) if (!el.value && el !== document.activeElement) el.placeholder = focusExample(Number(el.dataset.example));
+}, 3000);
 const routineLabel = () => `${icon('repeat')}평소 루틴 ${dist(routineTotal())}${state.settings.routine.minutes ? ` · ${state.settings.routine.minutes}분` : ''}`;
 
 function readSessionForm(f) {
@@ -937,7 +954,7 @@ function submitSession(f) {
   if (!isNew) { snack('수정했어요.'); return; }
   if (planned) { snack('연습 예정을 저장했어요.'); return; }
   const ws = S.startOfWeek(v.date);
-  const count = S.totals(S.sessionsInWeek(state, ws)).count;
+  const count = totals(S.sessionsInWeek(state, ws)).count;
   snack(`저장했어요 · ${ws === S.startOfWeek(S.today()) ? '이번 주' : '그 주'} ${count}번째 연습`);
 }
 
@@ -953,7 +970,7 @@ function openDetail(id) {
     <header class="sheet-bar"><button type="button" class="icon-btn" data-action="close-sheet" aria-label="닫기">${icon('close')}</button><h2>${S.longDate(s.date)}</h2><button type="button" class="icon-btn" data-action="edit-session" data-id="${esc(s.id)}" aria-label="기록 수정">${icon('edit')}</button></header>
     <div class="sheet-body">
       ${s.symptoms ? `<div class="notice warn">${icon('info')}<div><strong>통증·불편함 기록</strong><p>${esc(s.symptoms)}</p></div></div>` : ''}
-      <div class="detail-stats"><div><small>거리</small><b>${num(s.total)}<small>m</small></b></div><div><small>시간</small><b>${s.minutes}<small>분</small></b></div><div><small>바퀴</small><b>${num(S.laps(s.total))}<small>바퀴</small></b></div><div><small>난이도</small><b>${s.rpe}<small>/10</small></b></div></div>
+      <div class="detail-stats"><div><small>거리</small><b>${num(s.total)}<small>m</small></b></div><div><small>시간</small><b>${s.minutes}<small>분</small></b></div><div><small>바퀴</small><b>${num(S.laps(s.total, lapLength()))}<small>바퀴</small></b></div><div><small>난이도</small><b>${s.rpe}<small>/10</small></b></div></div>
       ${s.total ? `<div class="hbar">${S.STROKES.filter(x => s.strokes[x.key]).map(x => `<span class="seg ${x.key}" style="flex:${s.strokes[x.key]}"></span>`).join('')}</div><ul class="legend compact">${S.STROKES.filter(x => s.strokes[x.key]).map(x => `<li><i class="dot ${x.key}"></i>${x.name} <b>${num(s.strokes[x.key])}m</b></li>`).join('')}</ul>` : ''}
       ${rows.length ? `<dl class="detail-list">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>` : `<p class="muted small detail-empty">물속에서 느낀 점은 아직 없어요. <button type="button" class="link" data-action="edit-session" data-id="${esc(s.id)}">추가하기</button></p>`}
       <form id="reflect-form" class="reflect" data-id="${esc(s.id)}" autocomplete="off">
@@ -964,6 +981,18 @@ function openDetail(id) {
       <button type="button" class="btn text danger block" data-action="delete-session" data-id="${esc(s.id)}">${icon('trash')}기록 삭제</button>
     </div></div>`;
   openSheet('detail', html, { id });
+}
+
+// 세 가지 핵심 자세: 그림 한 장과 포인트 네 개
+function openGuide(key) {
+  const c = S.CORES.find(x => x.key === key), g = GUIDES[key];
+  if (!c || !g) return;
+  openSheet('guide', `<div class="sheet-wrap">
+    <header class="sheet-bar"><button type="button" class="icon-btn" data-action="close-sheet" aria-label="닫기">${icon('close')}</button><h2>${c.title} 바른 자세</h2><span class="bar-spacer"></span></header>
+    <div class="sheet-body">
+      <figure class="guide-art">${g.art}</figure>
+      <ol class="guide-points">${g.points.map(p => `<li>${esc(p)}</li>`).join('')}</ol>
+    </div></div>`);
 }
 
 function deleteSession(id) {
@@ -1012,7 +1041,7 @@ function saveForm(form) {
     const week = form.dataset.week;
     commit(next => {
       const r = S.normalizeReview(next.reviews[week]);
-      r.focus = [0, 1].map(i => ({ title: text(d.get(`title-${i}`)), memo: text(d.get(`memo-${i}`)), status: String(d.get(`status-${i}`) || '연습 예정') }));
+      r.focus = [0, 1].map(i => ({ title: text(d.get(`title-${i}`)), memo: '', status: '연습 예정' }));
       r.updatedAt = now;
       next.reviews[week] = r;
     }, { render: false });
@@ -1021,7 +1050,8 @@ function saveForm(form) {
       next.settings = {
         name: text(d.get('name')),
         routine: { ...Object.fromEntries(S.STROKE_KEYS.map(k => [k, toInt(d.get(k))])), minutes: toInt(d.get('minutes')) },
-        baseline: { free: text(d.get('baseline-free')), back: text(d.get('baseline-back')), breast: text(d.get('baseline-breast')) },
+        baseline: next.settings.baseline, // 화면에서는 뺐지만 예전에 적은 값은 남겨 둔다
+        lap: d.get('lap') === '25' ? 25 : 50,
         updatedAt: now,
       };
     }, { render: false });
@@ -1356,7 +1386,7 @@ function demoState() {
   const prev = S.addDays(ws, -7);
   const review = {
     ...S.blankReview(), changes: '호흡할 때 고개를 덜 들게 됐어요.', summary: '후반에 호흡이 급해져요. 천천히 내쉬기!',
-    focus: [{ title: '3스트로크 호흡으로 25m 끝까지', memo: '물속에서 코로 길게 내쉬기', status: '진행 중' }, { title: '킥판 발차기 4바퀴', memo: '무릎 덜 굽히기', status: '연습 예정' }],
+    focus: [{ title: '3스트로크 호흡으로 25m 끝까지, 물속에서 코로 길게 내쉬기', memo: '', status: '연습 예정' }, { title: '킥판 발차기 4바퀴, 무릎 덜 굽히기', memo: '', status: '연습 예정' }],
     assessments: { breath: { value: 'improved', note: '고개가 덜 들림' }, sink: { value: 'unverified', note: '' }, kick: { value: 'same', note: '' } },
     done: true, updatedAt: now,
   };
@@ -1399,7 +1429,7 @@ const TOUR_STEPS = [
   { view: 'home', target: '.week-card', title: '이번 주 한눈에', body: '이번 주에 몇 번, 몇 m 수영했는지 바로 보여요. 막대는 요일별 거리예요.' },
   { view: 'home', target: '.focus-card', title: '이번 주 집중 연습', body: '주말 복기에서 정한 연습 포인트가 여기 떠요. 수영 가기 전에 한 번 보고 가세요.' },
   { view: 'home', target: () => (isWide() ? '.nav .nav-cta' : '#fab'), title: '수영 끝나고 1분 기록', body: '이 버튼을 누르면 바로 기록을 시작해요.' },
-  { editor: true, target: '#session-form .group.distance', title: '거리와 시간은 버튼으로', body: '영법별로 25m씩 더하고 빼요. ‘평소 루틴’을 누르면 거리와 시간이 한 번에 채워지고, 몇 바퀴(50m)인지는 자동으로 세요. 지금 값을 평소 루틴으로 저장할 수도 있어요.' },
+  { editor: true, target: '#session-form .group.distance', title: '거리와 시간은 버튼으로', body: '영법별로 25m씩 더하고 빼요. ‘평소 루틴’을 누르면 거리와 시간이 한 번에 채워지고, 몇 바퀴인지는 자동으로 세요. 지금 값을 평소 루틴으로 저장할 수도 있어요.' },
   { editor: true, target: '#session-form .group.feel .field', title: '메모 한 줄', body: '잘된 점, 어려웠던 점, 다음에 해 볼 것을 한 줄만 적어도 충분해요. 주간 복기 때 다시 보여 줘요.' },
   { view: 'week', offset: -1, target: '#focus-form', title: '주말엔 한 주 돌아보기', body: '지난주와 비교해 달라진 점을 적고, 다음 주에 집중할 연습을 1–2개 정해요. 여기서 정한 연습이 홈에 떠요.' },
   { view: 'records', target: '.records-top', title: '지난 기록 찾기', body: '‘호흡’, ‘킥판’처럼 검색하거나 연습 예정·통증 기록만 모아 볼 수 있어요.' },
@@ -1652,6 +1682,15 @@ document.addEventListener('click', async e => {
       break;
     }
     case 'delete-session': deleteSession(el.dataset.id); break;
+    case 'guide': openGuide(el.dataset.core); break;
+    case 'edit-name': {
+      const input = $('#f-name');
+      input.readOnly = false;
+      input.focus();
+      input.select();
+      el.hidden = true;
+      break;
+    }
     case 'go-week': weekOffset = Number(el.dataset.offset || 0); if (view === 'week') render(); else goTab('week'); break;
     case 'week-prev': weekOffset -= 1; render(); break;
     case 'week-next': weekOffset += 1; render(); break;

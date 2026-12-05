@@ -272,7 +272,7 @@ body:has(main :is(input, textarea):focus) :is(.fab, .nav) { display: none; }
 .focus-num { width: 28px; height: 28px; border-radius: 14px; background: var(--primary); color: var(--primary-ink); display: grid; place-items: center; font-size: 14px; font-weight: 900; flex: none; }
 
 .core-list { display: grid; gap: 12px; }
-.core-row { display: flex; align-items: center; gap: 12px; }
+.core-row { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; border-radius: 12px; }
 .core-row strong { display: block; font-size: 15px; }
 .core-row small { display: block; font-size: 13px; color: var(--muted); }
 
@@ -372,6 +372,30 @@ body:has(main :is(input, textarea):focus) :is(.fab, .nav) { display: none; }
 .assess:first-of-type { border-top: 0; padding-top: 4px; }
 .assess-head { display: flex; align-items: center; gap: 8px; font-size: 15px; }
 .assess-head svg.i { width: 20px; height: 20px; color: var(--primary); }
+.guide-btn { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; min-height: 36px; padding: 0 12px; border-radius: 999px; background: var(--surface-2); color: var(--primary); font-size: 13px; font-weight: 700; }
+.assess-head .guide-btn svg.i { width: 16px; height: 16px; }
+.guide-art { margin: 4px 0 12px; padding: 0; border-radius: 16px; overflow: hidden; background: var(--surface-2); }
+.guide-art svg { display: block; width: 100%; height: auto; }
+.guide-art .g-water { fill: var(--water-1); }
+.guide-art .g-under { fill: var(--water-2); opacity: .45; }
+.guide-art .g-surface { fill: none; stroke: var(--water-wave); stroke-width: 2.5; }
+.guide-art .g-body { fill: none; stroke: var(--water-swimmer); stroke-linecap: round; stroke-linejoin: round; }
+.guide-art .g-head { fill: var(--water-swimmer); }
+.guide-art .bad { stroke: var(--muted); }
+.guide-art .g-head.bad { fill: var(--muted); }
+.guide-art .g-eye { fill: var(--surface); }
+.guide-art .g-ghost { fill: none; stroke: var(--muted); stroke-width: 6; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 2 7; opacity: .8; }
+.guide-art .g-text { fill: var(--ink-2); font-size: 12.5px; font-weight: 700; }
+.guide-art .g-good { fill: var(--primary); }
+.guide-art .g-bad { fill: var(--danger); }
+.guide-art .g-lead { fill: none; stroke: var(--muted); stroke-width: 1.2; }
+.guide-art .g-arrow { fill: none; stroke: var(--primary); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.guide-art .g-bubble { fill: none; stroke: var(--water-wave); stroke-width: 1.5; }
+.guide-points { margin: 0; padding-left: 22px; display: grid; gap: 10px; font-size: 15.5px; line-height: 1.55; }
+.guide-points li::marker { color: var(--primary); font-weight: 800; }
+.name-row { display: flex; gap: 8px; align-items: center; }
+.name-row .input { flex: 1; min-width: 0; }
+.name-row .input[readonly] { background: var(--surface-2); color: var(--ink-2); }
 
 .focus-edit { display: flex; gap: 12px; padding: 14px 0 4px; border-top: 1px solid var(--line); }
 .focus-edit .grow { display: grid; gap: 8px; }

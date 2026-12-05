@@ -331,8 +331,15 @@ test('바퀴 수: 한 바퀴 = 50m, 연습 예정은 세지 않음', () => {
   assert.equal(S.laps(350), 7);
   assert.equal(S.laps(275), 5.5);
   assert.equal(S.laps(0), 0);
+  assert.equal(S.laps(350, 25), 14);
   const list = [session({ id: 'a', strokes: { free: 250, back: 50, breast: 0, other: 0 } }), session({ id: 'b', status: '연습 예정', strokes: { free: 500, back: 0, breast: 0, other: 0 } })].map(S.normalizeSession);
   assert.equal(S.totals(list).laps, 6);
+  assert.equal(S.totals(list, 25).laps, 12);
+  const st = S.normalizeSettings({ lap: 25, updatedAt: 1 });
+  assert.equal(st.lap, 25);
+  assert.equal(S.normalizeSettings({ lap: 33 }).lap, 50);
+  assert.equal(Cloud.unpackSettings(Cloud.packSettings(st), 1).lap, 25);
+  assert.deepEqual(Cloud.packSettings(S.defaultSettings()), {}, '기본값이면 아무것도 저장하지 않는다');
 });
 
 test('계정 동기화: 오류를 알아듣게 알려준다', async () => {

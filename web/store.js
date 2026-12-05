@@ -4,7 +4,7 @@
 export const APP_ID = 'lanelog';
 export const SCHEMA_VERSION = 2;
 export const POOL_LENGTH = 25;
-export const LAP_LENGTH = 50; // 한 바퀴 = 25m 레인 왕복
+export const LAP_LENGTHS = [50, 25]; // 한 바퀴 기준: 50m(25m 레인 왕복, 기본) 또는 25m(편도)
 
 export const STATUSES = ['완료', '복습 필요', '진행 중', '연습 예정', '확인 필요'];
 export const STATUS_TONE = { '완료': 'green', '복습 필요': 'purple', '진행 중': 'blue', '연습 예정': 'gray', '확인 필요': 'orange' };
@@ -74,6 +74,7 @@ export function defaultSettings() {
     name: '',
     routine: { free: 250, back: 0, breast: 0, other: 0, minutes: 50 },
     baseline: { free: '', back: '', breast: '' },
+    lap: 50,
     updatedAt: 0,
   };
 }
@@ -154,7 +155,7 @@ export function normalizeReview(r) {
   if (!isObj(r)) return base;
   const focus = [0, 1].map(i => {
     const f = Array.isArray(r.focus) && isObj(r.focus[i]) ? r.focus[i] : {};
-    return { title: str(f.title, 100), memo: str(f.memo, 2000), status: STATUSES.includes(f.status) ? f.status : '연습 예정' };
+    return { title: str(f.title, 300), memo: str(f.memo, 2000), status: STATUSES.includes(f.status) ? f.status : '연습 예정' };
   });
   const assessments = Object.fromEntries(CORES.map(c => {
     const a = isObj(r.assessments?.[c.key]) ? r.assessments[c.key] : {};
@@ -172,6 +173,7 @@ export function normalizeSettings(s) {
     name: str(s.name, 40),
     routine: { ...Object.fromEntries(STROKE_KEYS.map(k => [k, int(routine[k] ?? d.routine[k], 100000)])), minutes: int(routine.minutes ?? d.routine.minutes, 1440) },
     baseline: { free: str(baseline.free, 40), back: str(baseline.back, 40), breast: str(baseline.breast, 40) },
+    lap: LAP_LENGTHS.includes(s.lap) ? s.lap : 50,
     updatedAt: stamp(s.updatedAt),
   };
 }
@@ -238,17 +240,17 @@ export function mergeStates(a, b) {
 
 export const isPerformed = s => s.status !== '연습 예정';
 
-/** 거리(m) → 바퀴 수 (소수 첫째 자리까지, 예: 275m → 5.5바퀴) */
-export const laps = meters => Math.round((meters / LAP_LENGTH) * 10) / 10;
+/** 거리(m) → 바퀴 수 (소수 첫째 자리까지, 예: 50m 기준 275m → 5.5바퀴) */
+export const laps = (meters, lap = 50) => Math.round((meters / lap) * 10) / 10;
 
-export function totals(list) {
+export function totals(list, lap = 50) {
   const t = { distance: 0, reps: 0, minutes: 0, count: 0, free: 0, back: 0, breast: 0, other: 0 };
   for (const s of list) {
     if (!isPerformed(s)) continue;
     t.distance += s.total; t.reps += s.reps; t.minutes += s.minutes; t.count += 1;
     for (const k of STROKE_KEYS) t[k] += s.strokes[k];
   }
-  t.laps = laps(t.distance);
+  t.laps = laps(t.distance, lap);
   return t;
 }
 

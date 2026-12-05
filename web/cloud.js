@@ -110,6 +110,7 @@ export function packSettings(st) {
   if (rt.some((v, i) => v !== DEFAULT_ROUTINE[i])) o.rt = rt;
   const bl = trimEnd([st.baseline.free, st.baseline.back, st.baseline.breast]);
   if (bl.length) o.bl = bl;
+  if (st.lap !== 50) o.lp = st.lap;
   return o;
 }
 
@@ -121,6 +122,7 @@ export function unpackSettings(o, updatedAt) {
     name: o.n || '',
     routine: { ...Object.fromEntries(S.STROKE_KEYS.map((k, i) => [k, rt[i] || 0])), minutes: rt[S.STROKE_KEYS.length] || 0 },
     baseline: { free: bl[0] || '', back: bl[1] || '', breast: bl[2] || '' },
+    lap: o.lp ?? 50,
     updatedAt,
   });
 }
