@@ -12,6 +12,8 @@
       "https://djaxodnjs1234.github.io/lanelog/**",
       "http://127.0.0.1:5173/**"
     ],
+    // 설정 > 계정 연결: 로그인한 상태에서 다른 로그인 방법(카카오·Google)을 같은 계정에 붙일 수 있게 한다
+    "enable_manual_linking": true,
     // 이메일·비밀번호 가입은 쓰지 않는다 (카카오·Google만)
     "email": {
       "enable_signup": false

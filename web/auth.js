@@ -1,5 +1,6 @@
 // 레인로그 로그인: Supabase Auth의 소셜 로그인(카카오·Google)을 PKCE 방식으로 직접 호출한다.
 // 비밀번호는 다루지 않는다. 로그인 상태(토큰)는 이 기기의 브라우저 저장소에만 둔다.
+// 계정 연결: 로그인한 상태에서 다른 로그인 방법(카카오·Google)을 같은 계정에 붙인다 (Supabase의 수동 연결).
 // DOM에 의존하지 않으므로 Node 테스트에서도 그대로 불러온다.
 
 export const AUTH_KEY = 'lanelog:auth';
@@ -20,7 +21,7 @@ const b64url = bytes => {
   return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 };
 
-/** 로그인 후 돌아온 주소에서 결과를 읽는다: { code } 또는 { error } 또는 null */
+/** 로그인 후 돌아온 주소에서 결과를 읽는다: { code } 또는 { error, cancelled, errorCode, detail } 또는 null */
 export function parseRedirect(search, hash = '') {
   const q = new URLSearchParams(search);
   const h = new URLSearchParams(hash.replace(/^#/, ''));
@@ -30,9 +31,26 @@ export function parseRedirect(search, hash = '') {
   if (error) {
     const desc = q.get('error_description') || h.get('error_description') || '';
     const cancelled = /access_denied|cancel/i.test(`${error} ${desc}`);
-    return { error: cancelled ? '로그인을 취소했어요.' : `로그인하지 못했어요. 잠시 뒤 다시 시도해 주세요.${desc ? ` (${desc})` : ''}` };
+    return {
+      error: cancelled ? '로그인을 취소했어요.' : `로그인하지 못했어요. 잠시 뒤 다시 시도해 주세요.${desc ? ` (${desc})` : ''}`,
+      cancelled,
+      errorCode: q.get('error_code') || h.get('error_code') || '',
+      detail: desc,
+    };
   }
   return { code };
+}
+
+/** 계정 연결이 실패하고 돌아왔을 때 보여 줄 말 */
+export function linkErrorMessage(redirect, provider) {
+  const name = PROVIDERS[provider] || '그';
+  if (redirect.cancelled) return '계정 연결을 취소했어요.';
+  if (redirect.errorCode === 'identity_already_exists' || /already linked/i.test(redirect.detail || '')) {
+    return /another user/i.test(redirect.detail || '') || !redirect.detail
+      ? `이 ${name} 계정은 이미 다른 레인로그 계정에서 쓰고 있어요. 그 계정의 기록을 백업 파일로 옮기고 탈퇴하면 여기에 연결할 수 있어요.`
+      : `이 ${name} 계정은 이미 연결돼 있어요.`;
+  }
+  return `${name} 계정을 연결하지 못했어요. 잠시 뒤 다시 시도해 주세요.${redirect.detail ? ` (${redirect.detail})` : ''}`;
 }
 
 export function createAuth({ url, key, storage, fetchImpl = (...a) => fetch(...a), cryptoImpl = globalThis.crypto, locks = globalThis.navigator?.locks, now = () => Date.now() }) {
@@ -74,26 +92,45 @@ export function createAuth({ url, key, storage, fetchImpl = (...a) => fetch(...a
     };
   }
 
-  /** 소셜 로그인 화면 주소. 돌아올 때 확인할 값(code_verifier)은 이 기기에 저장해 둔다. */
-  async function loginUrl(provider, redirectTo) {
-    if (!PROVIDERS[provider]) throw new AuthError('지원하지 않는 로그인 방식이에요.', 'provider');
+  /** 돌아올 때 확인할 값(code_verifier)을 이 기기에 저장하고, 서버에 보낼 code_challenge를 돌려준다 */
+  async function newChallenge(flow) {
+    if (!PROVIDERS[flow.provider]) throw new AuthError('지원하지 않는 로그인 방식이에요.', 'provider');
     const verifier = b64url(cryptoImpl.getRandomValues(new Uint8Array(48)));
     const digest = await cryptoImpl.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
-    storage.setItem(VERIFIER_KEY, JSON.stringify({ verifier, at: now() }));
-    const q = new URLSearchParams({ provider, redirect_to: redirectTo, code_challenge: b64url(new Uint8Array(digest)), code_challenge_method: 's256' });
+    storage.setItem(VERIFIER_KEY, JSON.stringify({ verifier, at: now(), ...flow }));
+    return b64url(new Uint8Array(digest));
+  }
+
+  /** 소셜 로그인 화면 주소 */
+  async function loginUrl(provider, redirectTo) {
+    const challenge = await newChallenge({ provider });
+    const q = new URLSearchParams({ provider, redirect_to: redirectTo, code_challenge: challenge, code_challenge_method: 's256' });
     return `${url}/auth/v1/authorize?${q}`;
   }
+
+  /** 지금 진행 중인 로그인·연결: { provider, link } 또는 null */
+  function flow() {
+    try {
+      const f = JSON.parse(storage.getItem(VERIFIER_KEY) || 'null');
+      return f?.verifier ? { provider: f.provider || '', link: f.link === true } : null;
+    } catch { return null; }
+  }
+  const clearFlow = () => storage.removeItem(VERIFIER_KEY);
 
   async function finishLogin(code) {
     let saved = null;
     try { saved = JSON.parse(storage.getItem(VERIFIER_KEY) || 'null'); } catch { /* 없음 */ }
     if (!saved?.verifier) throw new AuthError('로그인을 시작한 기기 정보가 없어요. 다시 로그인해 주세요.', 'verifier');
+    const prev = load();
     const res = await request('/auth/v1/token?grant_type=pkce', {
       method: 'POST', headers: headers(), body: JSON.stringify({ auth_code: code, code_verifier: saved.verifier }),
     });
     storage.removeItem(VERIFIER_KEY);
-    if (!res.ok) throw new AuthError('로그인하지 못했어요. 다시 시도해 주세요.', 'login');
+    if (!res.ok) throw new AuthError(saved.link ? '계정을 연결하지 못했어요. 다시 시도해 주세요.' : '로그인하지 못했어요. 다시 시도해 주세요.', 'login');
     const s = toSession(await res.json());
+    // 계정 카드의 'OO 계정으로 로그인'은 실제로 누른 로그인 방법을 보여 준다 (연결할 때는 원래 방법 그대로)
+    const used = saved.link ? prev?.user?.provider : saved.provider;
+    if (PROVIDERS[used]) s.user.provider = used;
     save(s);
     return s;
   }
@@ -126,6 +163,45 @@ export function createAuth({ url, key, storage, fetchImpl = (...a) => fetch(...a
     return (await withLock(() => refresh(cur.access_token))).access_token;
   }
 
+  /** 로그인한 사용자로 Auth API를 부른다. 토큰을 거절하면 한 번 갱신해서 다시 시도한다. */
+  async function authed(path, opts = {}) {
+    let res = await request(path, { ...opts, headers: headers({ Authorization: `Bearer ${await getAccessToken()}` }) });
+    if (res.status === 401) res = await request(path, { ...opts, headers: headers({ Authorization: `Bearer ${await getAccessToken({ force: true })}` }) });
+    return res;
+  }
+  const errorCode = async res => { try { const b = await res.json(); return b.error_code || b.code || ''; } catch { return ''; } };
+
+  /** 이 계정에 연결된 로그인 방법: [{ id, provider, email }] */
+  async function identities() {
+    const res = await authed('/auth/v1/user', { method: 'GET' });
+    if (!res.ok) throw new AuthError('연결된 로그인 방법을 불러오지 못했어요.', 'http');
+    const u = await res.json();
+    return (Array.isArray(u.identities) ? u.identities : [])
+      .filter(i => PROVIDERS[i.provider])
+      .map(i => ({ id: String(i.identity_id || i.id), provider: i.provider, email: String(i.identity_data?.email || i.email || '') }));
+  }
+
+  /** 다른 로그인 방법을 이 계정에 연결하는 화면 주소. 돌아오면 finishLogin으로 마무리한다. */
+  async function linkUrl(provider, redirectTo) {
+    const challenge = await newChallenge({ provider, link: true });
+    const q = new URLSearchParams({ provider, redirect_to: redirectTo, code_challenge: challenge, code_challenge_method: 's256', skip_http_redirect: 'true' });
+    const res = await authed(`/auth/v1/user/identities/authorize?${q}`, { method: 'GET' });
+    let body = {};
+    try { body = await res.json(); } catch { /* 본문 없음 */ }
+    if (res.ok && typeof body.url === 'string' && /^https?:\/\//.test(body.url)) return body.url;
+    clearFlow();
+    const code = body.error_code || body.code || '';
+    throw new AuthError(code === 'manual_linking_disabled' ? '계정 연결이 아직 준비되지 않았어요.' : '연결을 시작하지 못했어요. 잠시 뒤 다시 시도해 주세요.', 'link');
+  }
+
+  /** 연결 끊기. 로그인 방법이 하나만 남으면 서버가 거절한다. */
+  async function unlink(identityId) {
+    const res = await authed(`/auth/v1/user/identities/${encodeURIComponent(identityId)}`, { method: 'DELETE' });
+    if (res.ok) return;
+    const code = await errorCode(res);
+    throw new AuthError(code === 'single_identity_not_deletable' ? '로그인 방법이 하나뿐이라 끊을 수 없어요.' : '연결을 끊지 못했어요. 잠시 뒤 다시 시도해 주세요.', 'unlink');
+  }
+
   async function signOut() {
     let token = null;
     try { token = await getAccessToken(); } catch { /* 이미 만료 */ }
@@ -135,5 +211,5 @@ export function createAuth({ url, key, storage, fetchImpl = (...a) => fetch(...a
     }
   }
 
-  return { load, clear, loginUrl, finishLogin, getAccessToken, signOut };
+  return { load, clear, loginUrl, linkUrl, flow, clearFlow, finishLogin, getAccessToken, identities, unlink, signOut };
 }

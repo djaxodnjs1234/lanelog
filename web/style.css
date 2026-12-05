@@ -615,6 +615,23 @@ body[data-mode="landing"] > #snackbar { bottom: calc(16px + var(--safe-b)); }
 .sync-line.error, .sync-line.error svg.i { color: var(--danger); }
 .sync-line.offline svg.i { color: var(--muted); }
 .cta-card .login-buttons { margin-top: 4px; }
+.identity-section { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.identity-section .foot-note { margin-top: 10px; }
+#identity-box { margin-top: 4px; }
+#identity-box .hint { margin: 8px 0 0; }
+.identity-row { display: flex; align-items: center; gap: 12px; min-height: 56px; }
+.identity-row + .identity-row { border-top: 1px solid var(--line); }
+.identity-row .grow { min-width: 0; }
+.identity-row strong { display: block; font-size: 15px; }
+.identity-row small { display: flex; align-items: center; gap: 4px; font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.identity-row.on small { color: var(--primary); font-weight: 700; }
+.identity-row small svg.i { width: 15px; height: 15px; flex: none; }
+.id-logo { width: 36px; height: 36px; border-radius: 18px; display: grid; place-items: center; flex: none; }
+.id-logo .login-logo { width: 18px; height: 18px; }
+.id-logo.kakao { background: #fee500; color: rgb(0 0 0 / .85); }
+.id-logo.google { background: #fff; border: 1px solid var(--line); }
+.identity-row .btn { flex: none; }
+.identity-row .btn.busy { opacity: .7; cursor: progress; }
 .privacy-card .switch-row.first { margin-top: 0; padding-top: 0; border-top: 0; }
 .switch-row small { display: block; font-size: 13px; font-weight: 500; color: var(--muted); line-height: 1.5; }
 .list-btn.danger, .list-btn.danger svg.i:first-child { color: var(--danger); }

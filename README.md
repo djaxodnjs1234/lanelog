@@ -10,6 +10,7 @@
 - **주간 복기**: 지난주 대비 수치, 한 주 돌아보기, 세 가지 핵심 항목(자유형 호흡·다리 가라앉음·발차기 타이밍)의 변화와 바른 자세 그림·포인트, 다음 주 집중 연습 한 줄 1–2개(자동 저장)
 - **기록 목록**: 검색, 연습 예정·확인 필요 필터, 월별 묶음
 - **로그인과 동기화**: 카카오·Google 로그인(비밀번호 없음). 기록은 기기에 먼저 저장되고, 인터넷이 되면 서버와 맞춥니다.
+- **계정 연결**: 설정 › 로그인 방법에서 카카오와 Google을 한 계정에 연결하면 어느 쪽으로 로그인해도 같은 기록을 봅니다. 이메일이 같은 계정은 Supabase가 자동으로 합칩니다. 이미 다른 레인로그 계정에서 쓰는 로그인은 연결되지 않으니, 그 계정의 기록을 백업 파일로 옮기고 탈퇴한 뒤 연결합니다.
 - **가입 전 둘러보기**: 예시 기록으로 8단계 사용법 안내를 보고 마음껏 눌러 볼 수 있습니다(저장되지 않음).
 - **안전장치**: 작성 중인 기록 자동 임시 저장, 삭제 되돌리기, JSON 백업/가져오기, 다크 모드
 
@@ -44,6 +45,7 @@
 1. `supabase login` → `supabase db push --remote=<프로젝트 ref>`로 표를 만듭니다.
 2. Supabase 대시보드 › Authentication › Providers에서 Kakao와 Google을 켭니다. 콜백 주소는 `https://<프로젝트 ref>.supabase.co/auth/v1/callback`입니다.
 3. Authentication › URL Configuration의 Site URL과 Redirect URLs에 배포 주소를 넣습니다.
+   (`supabase config push --remote=<프로젝트 ref>`로 `supabase/config.jsonc`의 주소와 계정 연결(manual linking) 설정을 한 번에 넣을 수도 있습니다.)
 4. `web/config.js`에 프로젝트 주소와 **publishable** 키를 넣습니다. 이 키는 공개돼도 괜찮지만, **secret 키와 DB 비밀번호는 절대 넣지 마세요.**
 
 ## 이전 Swimnote에서 옮기기
@@ -66,7 +68,7 @@ npm test               # 데이터 모델·병합·압축·Supabase 동기화·�
 | `web/app.js` | 화면, 소개·둘러보기 안내, 약관 동의, 입력, 자동 저장, 안드로이드 뒤로 가기, 동기화 일정 |
 | `web/store.js` | 데이터 모델, 정규화, 기기 간 병합, 통계, 백업 |
 | `web/cloud.js` | 기록 압축, Supabase 표와 동기화, 회원 탈퇴 |
-| `web/auth.js` | 카카오·Google 로그인(PKCE), 토큰 갱신 |
+| `web/auth.js` | 카카오·Google 로그인(PKCE), 토큰 갱신, 계정 연결·끊기 |
 | `web/config.js` | Supabase 주소와 publishable 키 |
 | `web/privacy.html`, `web/terms.html` | 개인정보처리방침, 이용약관 |
 | `supabase/migrations/` | `entries` 표, 행 수준 보안, 저장 규칙, 1인당 저장 한도, 탈퇴·ping 함수 |

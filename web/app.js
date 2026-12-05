@@ -1,7 +1,7 @@
 // 레인로그 화면 — 모바일(안드로이드) 우선
 import * as S from './store.js';
 import * as Cloud from './cloud.js';
-import { createAuth, parseRedirect, AUTH_KEY, PROVIDERS } from './auth.js';
+import { createAuth, parseRedirect, linkErrorMessage, AuthError, AUTH_KEY, PROVIDERS } from './auth.js';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 import { GUIDES } from './guide.js';
 
@@ -253,6 +253,7 @@ function render() {
   main.classList.toggle('enter', lastRenderedView !== view);
   lastRenderedView = view;
   renderSyncButton();
+  if ($('#identity-box')) loadIdentities();
 }
 
 /** 입력 중이거나 시트가 열려 있으면 다시 그리기를 미룬다. */
@@ -662,8 +663,92 @@ function accountCard() {
     <p class="sync-line ${syncState.status}">${ic}<span>${line}</span></p>
     ${syncState.status === 'error' && syncState.message ? `<p class="error-text">${esc(syncState.message)}</p>` : ''}
     <div class="btn-row"><button class="btn tonal" data-action="sync-now">${icon('sync')}지금 동기화</button><button class="btn tonal" data-action="logout">${icon('logout')}로그아웃</button></div>
-    <p class="foot-note">휴대폰과 PC에서 같은 계정으로 로그인하면 기록이 자동으로 맞춰져요.</p>
+    <div class="identity-section"><span class="label">로그인 방법</span>
+      <div id="identity-box" aria-live="polite">${identityRows()}</div>
+      <p class="foot-note">카카오와 Google을 둘 다 연결해 두면 어느 쪽으로 로그인해도 같은 기록이 보여요. 휴대폰과 PC에서 같은 계정으로 로그인하면 기록이 자동으로 맞춰져요.</p>
+    </div>
   </section>`;
+}
+
+// ---------- 계정 연결: 카카오·Google을 한 계정에 ----------
+const PROVIDER_LOGO = { kakao: KAKAO_SYMBOL, google: GOOGLE_G };
+let identityState = { user: null, list: null, at: 0, loading: false, error: false };
+
+function identityRows() {
+  const st = identityState.user === session?.user.id ? identityState : null;
+  if (!st?.list) {
+    return st?.error
+      ? `<p class="hint">연결된 로그인 방법을 불러오지 못했어요. <button type="button" class="btn text small" data-action="reload-identities">다시 시도</button></p>`
+      : '<p class="hint">연결된 로그인 방법을 확인하는 중…</p>';
+  }
+  const list = st.list;
+  const shown = Object.keys(PROVIDERS).filter(p => list.some(i => i.provider === p) || !enabledProviders || enabledProviders.includes(p));
+  return shown.map(p => {
+    const id = list.find(i => i.provider === p);
+    const action = id
+      ? (list.length > 1 ? `<button type="button" class="btn text small" data-action="unlink" data-provider="${p}" data-identity="${esc(id.id)}">연결 끊기</button>` : '')
+      : `<button type="button" class="btn tonal small" data-action="link" data-provider="${p}">연결하기</button>`;
+    return `<div class="identity-row${id ? ' on' : ''}"><span class="id-logo ${p}">${PROVIDER_LOGO[p]}</span>
+      <span class="grow"><strong>${PROVIDERS[p]}</strong><small>${id ? `${icon('check')}연결됨${id.email ? ` · ${esc(id.email)}` : ''}` : '연결 안 됨'}</small></span>${action}</div>`;
+  }).join('');
+}
+
+function paintIdentities() {
+  const box = $('#identity-box');
+  if (box) box.innerHTML = identityRows();
+}
+
+/** 연결된 로그인 방법을 서버에서 확인한다 (1분 안에 확인했으면 그대로 쓴다) */
+async function loadIdentities({ force = false } = {}) {
+  if (!auth || !session || demoBackup) return;
+  const uid = session.user.id;
+  if (identityState.user !== uid) identityState = { user: uid, list: null, at: 0, loading: false, error: false };
+  if (identityState.loading || (!force && identityState.list && Date.now() - identityState.at < 60000)) return;
+  if (!navigator.onLine) { if (!identityState.list) { identityState.error = true; paintIdentities(); } return; }
+  identityState.loading = true;
+  try {
+    const [list] = await Promise.all([auth.identities(), refreshProviders()]);
+    if (identityState.user !== uid) return;
+    Object.assign(identityState, { list, at: Date.now(), error: false });
+  } catch {
+    if (identityState.user === uid) identityState.error = true;
+  } finally {
+    if (identityState.user === uid) identityState.loading = false;
+  }
+  paintIdentities();
+}
+
+async function linkProvider(provider, btn) {
+  if (!auth || !session) return;
+  if (!navigator.onLine) { snack('인터넷에 연결된 상태에서 연결해 주세요.'); return; }
+  btn.disabled = true;
+  btn.classList.add('busy');
+  try {
+    // 다른 화면으로 다녀오기 전에 올릴 기록을 먼저 올린다 (오래 걸리면 기다리지 않는다)
+    await Promise.race([Promise.resolve(runSync()).catch(() => {}), new Promise(r => setTimeout(r, 8000))]);
+    location.assign(await auth.linkUrl(provider, location.origin + location.pathname));
+  } catch (e) {
+    btn.disabled = false;
+    btn.classList.remove('busy');
+    snack(e instanceof AuthError ? e.message : '연결을 시작하지 못했어요. 다시 시도해 주세요.');
+  }
+}
+
+async function unlinkProvider(provider, identityId, btn) {
+  const rest = (identityState.list || []).filter(i => i.provider !== provider).map(i => PROVIDERS[i.provider]);
+  if (!rest.length) return;
+  if (!confirm(`${PROVIDERS[provider]} 연결을 끊을까요?\n끊은 뒤에는 ${rest.join('·')}로 로그인해야 이 기록을 볼 수 있어요.`)) return;
+  btn.disabled = true;
+  try {
+    await auth.unlink(identityId);
+    identityState.list = identityState.list.filter(i => i.id !== identityId);
+    paintIdentities();
+    snack(`${PROVIDERS[provider]} 연결을 끊었어요.`);
+    loadIdentities({ force: true });
+  } catch (e) {
+    btn.disabled = false;
+    snack(e instanceof AuthError ? e.message : '연결을 끊지 못했어요. 잠시 뒤 다시 시도해 주세요.');
+  }
 }
 
 function loginCtaCard() {
@@ -1716,6 +1801,9 @@ document.addEventListener('click', async e => {
       break;
     case 'sync-now': runSync({ manual: true }); break;
     case 'logout': logout(); break;
+    case 'link': linkProvider(el.dataset.provider, el); break;
+    case 'unlink': unlinkProvider(el.dataset.provider, el.dataset.identity, el); break;
+    case 'reload-identities': identityState.error = false; paintIdentities(); loadIdentities({ force: true }); break;
     case 'delete-account': openDeleteAccount(); break;
     case 'delete-account-confirm': deleteAccountNow(el, $('#delete-error')); break;
     case 'consent-decline':
@@ -1864,15 +1952,22 @@ $('#sync-btn').dataset.action = 'sync-status';
 $('#fab').dataset.action = 'new';
 const redirect = parseRedirect(location.search, location.hash);
 const wantsNew = new URLSearchParams(location.search).has('new');
+const authFlow = redirect && auth ? auth.flow() : null;
+const linking = !!(authFlow?.link && session);
 if (redirect || wantsNew || /^#(connect|error|access_token)=/.test(location.hash)) {
-  history.replaceState(null, '', location.pathname + (location.hash.startsWith('#/') ? location.hash : ''));
+  history.replaceState(null, '', location.pathname + (linking ? '#/settings' : location.hash.startsWith('#/') ? location.hash : ''));
 }
 let bootMessage = '';
 if (redirect?.code && auth) {
-  showSplash('로그인하는 중…');
-  try { session = await auth.finishLogin(redirect.code); }
-  catch (e) { bootMessage = e.message; }
-} else if (redirect?.error) bootMessage = redirect.error;
+  showSplash(linking ? '계정을 연결하는 중…' : '로그인하는 중…');
+  try {
+    session = await auth.finishLogin(redirect.code);
+    if (linking) bootMessage = `${PROVIDERS[authFlow.provider]} 계정을 연결했어요. 이제 ${PROVIDERS[authFlow.provider]}로 로그인해도 같은 기록이 보여요.`;
+  } catch (e) { bootMessage = e.message; }
+} else if (redirect?.error) {
+  bootMessage = linking ? linkErrorMessage(redirect, authFlow.provider) : redirect.error;
+  auth?.clearFlow();
+}
 
 if (session) {
   claimLocal(session.user.id);
@@ -1881,7 +1976,7 @@ if (session) {
   view = parseView();
 } else mode = 'landing';
 render();
-if (bootMessage) snack(bootMessage);
+if (bootMessage) snack(bootMessage, { timeout: Math.max(3500, bootMessage.length * 90) });
 if (!session) refreshProviders();
 if (session) {
   if (wantsNew) openEditor(newSessionFor(S.today()), { isNew: true });

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 import * as S from '../web/store.js';
 import * as Cloud from '../web/cloud.js';
-import { createAuth, parseRedirect, AUTH_KEY } from '../web/auth.js';
+import { createAuth, parseRedirect, linkErrorMessage, AUTH_KEY } from '../web/auth.js';
 
 let passed = 0;
 const tests = [];
@@ -375,7 +375,9 @@ function fakeAuthServer(clock = Date.now) {
   const codes = new Map();
   let refreshCount = 0, rotated = new Set();
   const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
-  const user = { id: 'user-me', email: 'me@example.com', app_metadata: { provider: 'kakao' }, user_metadata: { full_name: '수영러', avatar_url: 'https://x/y.png' } };
+  const user = { id: 'user-me', email: 'me@example.com', app_metadata: { provider: 'kakao' }, user_metadata: { full_name: '수영러', avatar_url: 'https://x/y.png' },
+    identities: [{ identity_id: 'idn-kakao', id: '12345', provider: 'kakao', identity_data: { email: 'me@example.com' } }] };
+  const linkCodes = new Map();
   const tokenBody = n => ({ access_token: `at-${n}`, refresh_token: `rt-${n}`, expires_in: 3600, expires_at: Math.floor(clock() / 1000) + 3600, token_type: 'bearer', user });
   const handler = async (url, opts = {}) => {
     const u = new URL(url);
@@ -395,9 +397,26 @@ function fakeAuthServer(clock = Date.now) {
       return json(tokenBody(++refreshCount));
     }
     if (u.pathname === '/auth/v1/logout') return new Response(null, { status: 204 });
+    if (!/^Bearer at-\d+$/.test(opts.headers?.Authorization || '')) return json({ code: 401, error_code: 'bad_jwt' }, 401);
+    if (u.pathname === '/auth/v1/user') return json(user);
+    if (u.pathname === '/auth/v1/user/identities/authorize') {
+      if (u.searchParams.get('skip_http_redirect') !== 'true') return json({ msg: 'would redirect' }, 302);
+      linkCodes.set(u.searchParams.get('provider'), u.searchParams.get('code_challenge'));
+      return json({ url: `https://accounts.example.com/auth?p=${u.searchParams.get('provider')}` });
+    }
+    if (u.pathname.startsWith('/auth/v1/user/identities/') && opts.method === 'DELETE') {
+      if (user.identities.length < 2) return json({ code: 422, error_code: 'single_identity_not_deletable', msg: 'User must have at least 1 identity after unlinking' }, 422);
+      user.identities = user.identities.filter(i => i.identity_id !== decodeURIComponent(u.pathname.split('/').pop()));
+      return new Response(null, { status: 200 });
+    }
     return json({ msg: 'not found' }, 404);
   };
-  return { handler, codes, refreshes: () => refreshCount };
+  // 연결 화면에서 동의하고 돌아온 것처럼: 계정에 로그인 방법을 붙이고 교환 코드를 만든다
+  const approveLink = (provider, code) => {
+    user.identities.push({ identity_id: `idn-${provider}`, id: '999', provider, identity_data: { email: 'swim@gmail.com' } });
+    codes.set(code, linkCodes.get(provider));
+  };
+  return { handler, codes, approveLink, user, refreshes: () => refreshCount };
 }
 
 const memStorage = () => {
@@ -427,6 +446,44 @@ test('로그인: PKCE로 로그인하고, 만료가 가까우면 토큰을 갱�
   await assert.rejects(auth.finishLogin('code-1'), e => e.code === 'verifier', '같은 코드를 두 번 쓰지 못한다');
   await auth.signOut();
   assert.equal(storage.getItem(AUTH_KEY), null);
+});
+
+test('계정 연결: Google을 붙이고, 목록을 읽고, 끊는다', async () => {
+  const srv = fakeAuthServer();
+  const storage = memStorage();
+  const auth = createAuth({ url: 'https://test.supabase.co', key: 'sb_publishable_test', storage, fetchImpl: srv.handler, cryptoImpl: webcrypto });
+  const login = new URL(await auth.loginUrl('kakao', 'https://me.github.io/lanelog/'));
+  assert.deepEqual(auth.flow(), { provider: 'kakao', link: false });
+  srv.codes.set('c-login', login.searchParams.get('code_challenge'));
+  await auth.finishLogin('c-login');
+  assert.equal(auth.flow(), null);
+  assert.deepEqual(await auth.identities(), [{ id: 'idn-kakao', provider: 'kakao', email: 'me@example.com' }]);
+  await assert.rejects(auth.unlink('idn-kakao'), e => e.code === 'unlink' && /하나뿐/.test(e.message), '하나뿐이면 끊지 못한다');
+
+  const url = await auth.linkUrl('google', 'https://me.github.io/lanelog/');
+  assert.equal(url, 'https://accounts.example.com/auth?p=google');
+  assert.deepEqual(auth.flow(), { provider: 'google', link: true });
+  srv.approveLink('google', 'c-link');
+  const s = await auth.finishLogin('c-link');
+  assert.equal(s.user.id, 'user-me', '같은 계정 그대로');
+  assert.equal(s.user.provider, 'kakao', '연결해도 로그인한 방법은 그대로 카카오');
+  assert.deepEqual((await auth.identities()).map(i => i.provider), ['kakao', 'google']);
+  await auth.unlink('idn-google');
+  assert.deepEqual((await auth.identities()).map(i => i.provider), ['kakao']);
+  await assert.rejects(auth.linkUrl('naver', 'https://x/'), e => e.code === 'provider');
+
+  // Google로 로그인하면 계정 카드에 Google로 보인다 (서버의 첫 로그인 방법이 카카오여도)
+  const g = new URL(await auth.loginUrl('google', 'https://me.github.io/lanelog/'));
+  srv.codes.set('c-google', g.searchParams.get('code_challenge'));
+  assert.equal((await auth.finishLogin('c-google')).user.provider, 'google');
+});
+
+test('계정 연결: 실패하고 돌아왔을 때 안내', () => {
+  const taken = parseRedirect('?error=invalid_request&error_code=identity_already_exists&error_description=Identity+is+already+linked+to+another+user');
+  assert.equal(taken.errorCode, 'identity_already_exists');
+  assert.match(linkErrorMessage(taken, 'google'), /이 Google 계정은 이미 다른 레인로그 계정/);
+  assert.match(linkErrorMessage(parseRedirect('?error=access_denied'), 'kakao'), /취소/);
+  assert.match(linkErrorMessage(parseRedirect('', '#error=server_error&error_description=boom'), 'google'), /Google 계정을 연결하지 못했어요.*boom/);
 });
 
 test('로그인: 갱신 토큰이 무효면 로그아웃 상태로', async () => {
