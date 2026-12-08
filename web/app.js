@@ -3,7 +3,6 @@ import * as S from './store.js';
 import * as Cloud from './cloud.js';
 import { createAuth, parseRedirect, linkErrorMessage, AuthError, AUTH_KEY, PROVIDERS } from './auth.js';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
-import { GUIDES } from './guide.js';
 
 const APP_VERSION = '1.1.0';
 const BUILD = '__BUILD__';
@@ -100,9 +99,6 @@ const ICONS = {
   upload: 'M12 16V3M7 8l5-5 5 5M4 16v5h16v-5',
   close: 'M6 6l12 12M18 6 6 18',
   search: 'M21 21l-4.5-4.5M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0',
-  breath: 'M3 8h11a3 3 0 1 0-3-3M3 12h15a3 3 0 1 1-3 3M3 16h5',
-  legs: 'm9 3 1 7-5 5 3 6M14 3v9l5 6-3 3',
-  kick: 'm6 4 7 6-3 5 8 4M13 10l5-6M3 11l3 3M3 18h4',
   check: 'm5 12.5 4.5 4.5L19 7',
   edit: 'M4 20h4L19.5 8.5a2.1 2.1 0 0 0-3-3L5 17zM14.5 7.5l3 3',
   info: 'M12 11v6M12 7.5h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0',
@@ -120,21 +116,32 @@ const ICONS = {
   play: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM10 8.5v7l5.5-3.5z',
   logout: 'M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M10 16l-4-4 4-4M6 12h10',
   shield: 'M12 3l8 3v6c0 4.6-3.4 8.4-8 9-4.6-.6-8-4.4-8-9V6zM9 12l2.2 2.2L15.5 10',
+  up: 'M7 17 17 7M9 7h8v8',
+  down: 'M7 7l10 10M17 9v8H9',
 };
 const icon = (name, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name] || ICONS.wave}"/></svg>`;
 const BRAND_MARK = '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 12.5q3-3.5 6 0t6 0 6 0 6 0M4 20.5q3-3.5 6 0t6 0 6 0 6 0"/></svg>';
 
 const pill = status => `<span class="pill ${S.STATUS_TONE[status] || 'gray'}">${esc(status)}</span>`;
-const ASSESS_TONE = { improved: 'green', same: 'blue', harder: 'orange', unverified: 'gray' };
 const chipRadio = (name, value, label, checked) =>
   `<label class="chip-opt"><input type="radio" name="${name}" value="${esc(value)}"${checked ? ' checked' : ''}><span>${esc(label)}</span></label>`;
 const chipCheck = (name, value, label, checked) =>
   `<label class="chip-opt"><input type="checkbox" name="${name}" value="${esc(value)}"${checked ? ' checked' : ''}><span>${esc(label)}</span></label>`;
 
-function deltaText(d, unit, prefix = '지난주보다') {
-  if (d === 0) return `${prefix} <b>같아요</b>`;
-  return `${prefix} <b>${d > 0 ? '+' : '−'}${num(Math.abs(d))}${unit}</b>`;
+/**
+ * 지난주와 비교한 한 줄. 늘면 초록, 줄면 주황.
+ * 아직 진행 중인 주(이번 주·다음 주)는 '지난주까지 N 남았어요'로 다음 기록을 권한다.
+ */
+function compareLine(cur, prev, unit, { ongoing = false } = {}) {
+  const d = Math.round((cur - prev) * 10) / 10;
+  if (d > 0) return `<span class="delta-line up">${icon('up')}지난주보다 <b>+${num(d)}${unit}</b></span>`;
+  if (d === 0) return '<span class="delta-line even">지난주와 <b>같아요</b></span>';
+  if (ongoing) return `<span class="delta-line down">지난주까지 <b>${num(-d)}${unit}</b> 남았어요</span>`;
+  return `<span class="delta-line down">${icon('down')}지난주보다 <b>−${num(-d)}${unit}</b></span>`;
 }
+
+/** 지난주만큼 채운 정도 (넘치면 가득) */
+const compareMeter = (cur, prev) => `<span class="meter ${cur >= prev ? 'up' : 'down'}" aria-hidden="true"><i style="width:${prev ? Math.min(100, Math.round((cur / prev) * 100)) : 100}%"></i></span>`;
 
 function relTime(ts) {
   const diff = (Date.now() - ts) / 1000;
@@ -355,7 +362,7 @@ function viewHome() {
     out.push(`<button class="card draft-card" data-action="resume-draft">${icon('edit')}<span class="grow"><strong>작성 중인 기록이 있어요</strong><small>${S.longDate(draft.values.date)} · 이어서 쓰기</small></span>${icon('chevron')}</button>`);
   }
   if (!state.sessions.length) { out.push(welcomeCard()); return out.join(''); }
-  out.push(todayCard(t), weekCard(ws, a, b), focusCard(ws), coreCard(), recentCard());
+  out.push(todayCard(t), weekCard(ws, a, b), focusCard(ws), recentCard());
   return out.join('');
 }
 
@@ -392,7 +399,7 @@ function weekCard(ws, a, b) {
   return `<a class="card week-card" href="#/week" data-tab="week" data-offset="0">
     <div class="card-head"><span class="eyebrow">이번 주 · ${S.shortDate(ws)}–${S.shortDate(S.addDays(ws, 6))}</span><span class="text-link">주간 복기${icon('chevron')}</span></div>
     <div class="hero-number"><b>${num(a.distance)}</b><small>m</small></div>
-    <div class="delta">${b.count ? deltaText(a.distance - b.distance, 'm') : '지난주 기록 없음'}</div>
+    <div class="delta">${b.count ? compareLine(a.distance, b.distance, 'm', { ongoing: true }) : '지난주 기록 없음'}</div>
     <div class="mini-stats"><span><b>${a.count}</b>회 연습</span><span><b>${num(a.minutes)}</b>분</span><span><b>${num(a.laps)}</b>바퀴</span></div>
     ${dayBars(ws)}
   </a>`;
@@ -401,7 +408,7 @@ function weekCard(ws, a, b) {
 function stackBar(t, max) {
   if (!t.distance) return '';
   const segs = S.STROKES.filter(s => t[s.key]).map(s => `<span class="seg ${s.key}" style="flex:${t[s.key]}"></span>`).join('');
-  return `<div class="bar" style="height:${Math.max(8, (t.distance / max) * 100).toFixed(1)}%">${segs}</div>`;
+  return `<span class="bar" style="height:${Math.max(8, (t.distance / max) * 100).toFixed(1)}%">${segs}</span>`;
 }
 
 function dayBars(ws) {
@@ -420,23 +427,6 @@ function focusCard(ws) {
     ? `<div class="focus-list">${items.map((f, i) => `<div class="focus-item"><span class="focus-num">${i + 1}</span><div class="grow"><strong>${esc(focusText(f))}</strong></div></div>`).join('')}</div>`
     : `<p class="muted small">지난주 복기에서 이번 주에 집중할 연습을 정해 두면, 수영 가기 전에 여기서 바로 확인할 수 있어요.</p><button class="btn tonal small" data-action="go-week" data-offset="-1">지난주 복기하기</button>`;
   return `<section class="card focus-card"><div class="card-head"><h3>${icon('target')}이번 주 집중 연습</h3>${items.length ? `<button class="text-link" data-action="go-week" data-offset="-1">바꾸기</button>` : ''}</div>${body}</section>`;
-}
-
-function latestAssessment(key) {
-  for (const w of Object.keys(state.reviews).sort().reverse()) {
-    const a = state.reviews[w].assessments[key];
-    if (a && a.value !== 'unverified') return a;
-  }
-  return null;
-}
-
-function coreCard() {
-  const rows = S.CORES.map(c => {
-    const a = latestAssessment(c.key);
-    const label = a ? S.ASSESSMENTS.find(x => x.value === a.value).label : '아직 모름';
-    return `<button class="core-row" data-action="guide" data-core="${c.key}" aria-label="${c.title} 바른 자세 보기"><span class="soft-icon">${icon(c.icon)}</span><span class="grow"><strong>${c.title}</strong><small>${esc(a?.note || c.hint)}</small></span><span class="pill ${a ? ASSESS_TONE[a.value] : 'gray'}">${label}</span></button>`;
-  }).join('');
-  return `<section class="card"><div class="card-head"><h3>${icon('wave')}집중하고 있는 세 가지</h3></div><div class="core-list">${rows}</div><p class="foot-note">항목을 누르면 바른 자세를 볼 수 있어요. 주간 복기에서 고른 변화가 여기에 표시돼요.</p></section>`;
 }
 
 const strokeSummary = s => S.STROKES.filter(x => s.strokes[x.key]).map(x => `${x.name} ${num(s.strokes[x.key])}m`).join(' · ');
@@ -532,21 +522,24 @@ function viewWeek() {
     const cls = [d === t && 'is-today', tt.distance && 'has', ss.length && !tt.count && 'planned'].filter(Boolean).join(' ');
     return `<button class="day ${cls}" data-day="${d}" aria-label="${S.longDate(d)} ${ss.length ? `${num(tt.distance)}m` : '기록 없음, 새 기록'}"><span>${S.WEEKDAY_NAMES[i]}</span><b>${Number(d.slice(8))}</b><small>${tt.distance ? num(tt.distance) : ss.length ? '예정' : '+'}</small></button>`;
   }).join('');
-  const stat = (label, key, unit) => `<div class="stat"><span class="stat-label">${label}</span><span class="stat-value"><b>${num(a[key])}</b><small>${unit}</small></span><span class="stat-delta">${b.count ? deltaText(a[key] - b[key], unit, '지난주 대비') : '지난주 기록 없음'}</span></div>`;
+  const ongoing = weekOffset >= 0;
+  const stat = (label, key, unit) => `<div class="stat"><span class="stat-label">${label}</span><span class="stat-value"><b>${num(a[key])}</b><small>${unit}</small></span>${b.count
+    ? `${compareMeter(a[key], b[key])}<span class="stat-delta">${compareLine(a[key], b[key], unit, { ongoing })}</span>`
+    : '<span class="stat-delta">지난주 기록 없음</span>'}</div>`;
   return `
     <div class="week-switch">
       <button class="icon-btn" data-action="week-prev" aria-label="이전 주">${icon('left')}</button>
-      <div class="week-label"><strong>${S.shortDate(ws)} – ${S.shortDate(we)}</strong><small>${ws.slice(0, 4)}년 · ${rel}</small></div>
+      <button type="button" class="week-label" data-action="week-calendar" aria-label="달력에서 주 고르기, 지금 ${S.shortDate(ws)}부터 ${S.shortDate(we)}"><strong>${S.shortDate(ws)} – ${S.shortDate(we)}${icon('calendar')}</strong><small>${ws.slice(0, 4)}년 · ${rel}</small></button>
       <button class="icon-btn" data-action="week-next" aria-label="다음 주">${icon('chevron')}</button>
     </div>
     ${weekOffset !== 0 ? `<button class="btn text small back-today" data-action="week-today">${icon('calendar')}이번 주로 돌아가기</button>` : ''}
     <div class="day-strip">${days}</div>
+    ${distanceChart(ws)}
     <section class="card stats-grid">${stat('거리', 'distance', 'm')}${stat('연습', 'count', '회')}${stat('시간', 'minutes', '분')}${stat(`바퀴 · ${lapLength()}m`, 'laps', '바퀴')}</section>
     ${list.length ? `<section class="card list-card"><div class="card-head"><h3>${icon('book')}${rel} 기록</h3></div><div class="record-list">${list.map(recordRow).join('')}</div></section>` : ''}
     ${reviewForm(ws, r, list)}
     ${focusForm(ws, r)}
-    ${strokeCard(a)}
-    ${sixWeeks(ws)}`;
+    ${strokeCard(a)}`;
 }
 
 function reviewForm(ws, r, list) {
@@ -556,12 +549,6 @@ function reviewForm(ws, r, list) {
     ${notes.length ? `<div class="ref-box"><span class="ref-title">이 주 기록에 남긴 메모</span>${notes.map(s => `<button type="button" class="ref-item" data-detail="${esc(s.id)}"><b>${S.shortDate(s.date)}</b><span class="grow">${esc(s.memo || s.difficulty || '(통증·불편함 기록)')}</span>${s.symptoms ? pill('확인 필요') : ''}</button>`).join('')}</div>` : ''}
     <label class="field"><span class="label">지난주와 달라진 점</span><textarea class="input" name="changes" rows="3" maxlength="3000" placeholder="예: 3스트로크 호흡이 조금 편해졌어요">${esc(r.changes)}</textarea></label>
     <label class="field"><span class="label">어려웠던 점 · 다음에 기억할 점</span><textarea class="input" name="summary" rows="3" maxlength="3000" placeholder="예: 50m 후반에 호흡이 급해졌어요">${esc(r.summary)}</textarea></label>
-    <div class="field"><span class="label">세 가지는 어땠나요?</span>
-      ${S.CORES.map(c => {
-        const a = r.assessments[c.key];
-        return `<div class="assess"><div class="assess-head">${icon(c.icon)}<strong>${c.title}</strong><button type="button" class="guide-btn" data-action="guide" data-core="${c.key}">${icon('info')}바른 자세</button></div><div class="chips" role="radiogroup" aria-label="${c.title}">${S.ASSESSMENTS.map(x => chipRadio(`assess-${c.key}`, x.value, x.label, a.value === x.value)).join('')}</div><input class="input small" name="note-${c.key}" maxlength="1000" placeholder="그렇게 느낀 이유 (선택)" value="${esc(a.note)}" aria-label="${c.title} 메모"></div>`;
-      }).join('')}
-    </div>
     <label class="switch-row"><input type="checkbox" name="done"${r.done ? ' checked' : ''}><span class="switch" aria-hidden="true"></span><span>이 주 복기를 마쳤어요</span></label>
   </form>`;
 }
@@ -588,17 +575,71 @@ function strokeCard(a) {
   </section>`;
 }
 
-function sixWeeks(ws) {
-  const weeks = Array.from({ length: 6 }, (_, i) => {
-    const w = S.addDays(ws, (i - 5) * 7);
-    return { w, t: totals(S.sessionsInWeek(state, w)) };
-  });
-  const max = Math.max(250, ...weeks.map(x => x.t.distance));
-  return `<section class="card"><div class="card-head"><h3>${icon('calendar')}최근 6주 거리</h3></div>
-    <div class="bars weeks" role="img" aria-label="최근 6주 주별 거리">${weeks.map(x => `<div class="bar-col${x.w === ws ? ' is-today' : ''}"><span class="bar-value">${x.t.distance ? dist(x.t.distance) : ''}</span><div class="bar-track">${stackBar(x.t, max)}</div><span class="bar-label">${S.shortDate(x.w)}</span></div>`).join('')}</div>
+// ---------- 거리 그래프 (주별·월별)와 달력 ----------
+// 한 주는 월요일부터 일요일까지. 주말까지 채운 뒤 일요일에 돌아보고, 월요일에 새 주를 시작한다.
+// 두 달에 걸친 주는 목요일이 있는 달로 센다 (ISO 주와 같은 기준).
+const monthOfWeek = ws => S.addDays(ws, 3).slice(0, 7);
+const addMonths = (m, n) => new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5, 7)) - 1 + n, 1)).toISOString().slice(0, 7);
+const monthLabel = m => `${Number(m.slice(5, 7))}월`;
+const monthTotals = m => totals(state.sessions.filter(s => s.date.startsWith(m)));
+const durText = min => (min >= 60 ? `${Math.floor(min / 60)}시간${min % 60 ? ` ${min % 60}분` : ''}` : `${num(min)}분`);
+const weekOffsetOf = w => Math.round((Date.parse(`${w}T12:00:00Z`) - Date.parse(`${S.startOfWeek(S.today())}T12:00:00Z`)) / (7 * 864e5));
+let chartMode = storage.getItem('lanelog:chart') === 'month' ? 'month' : 'week';
+
+function distanceChart(ws) {
+  const month = chartMode === 'month';
+  const cols = month
+    ? Array.from({ length: 6 }, (_, i) => {
+      const m = addMonths(monthOfWeek(ws), i - 5);
+      return { key: m, label: monthLabel(m), t: monthTotals(m), attrs: `data-action="open-calendar" data-month="${m}"`, aria: `${m.slice(0, 4)}년 ${monthLabel(m)} 달력 보기` };
+    })
+    : Array.from({ length: 6 }, (_, i) => {
+      const w = S.addDays(ws, (i - 5) * 7);
+      return { key: w, label: S.shortDate(w), t: totals(S.sessionsInWeek(state, w)), attrs: `data-action="pick-week" data-week="${w}"`, aria: `${S.shortDate(w)} 주 보기` };
+    });
+  const max = Math.max(month ? 1000 : 250, ...cols.map(x => x.t.distance));
+  const sel = cols[5];
+  return `<section class="card chart-card"><div class="card-head"><h3>${icon('wave')}${month ? '최근 6개월 거리' : '최근 6주 거리'}</h3>
+      <div class="seg-toggle" role="group" aria-label="거리 보기 단위">${[['week', '주별'], ['month', '월별']].map(([k, l]) => `<button type="button" class="${chartMode === k ? 'on' : ''}" data-action="chart-mode" data-mode="${k}" aria-pressed="${chartMode === k}">${l}</button>`).join('')}</div></div>
+    ${month ? `<p class="chart-sum">${monthLabel(sel.key)} <b>${dist(sel.t.distance)}</b> · ${num(sel.t.count)}회 · ${durText(sel.t.minutes)}</p>` : ''}
+    <div class="bars weeks">${cols.map(x => `<button type="button" class="bar-col${x === sel ? ' is-today' : ''}" ${x.attrs} aria-label="${x.aria}, ${num(x.t.distance)}m"><span class="bar-value">${x.t.distance ? dist(x.t.distance) : ''}</span><span class="bar-track">${stackBar(x.t, max)}</span><span class="bar-label">${x.label}</span></button>`).join('')}</div>
     <ul class="legend compact">${S.STROKES.map(s => `<li><i class="dot ${s.key}"></i>${s.name}</li>`).join('')}</ul>
-    <p class="foot-note">연습 예정 기록은 통계에서 빠져요. 거리의 변화가 곧 실력의 변화는 아니에요.</p>
   </section>`;
+}
+
+function openCalendar(month) {
+  openSheet('calendar', `<div class="sheet-wrap">
+    <header class="sheet-bar"><button type="button" class="icon-btn" data-action="close-sheet" aria-label="닫기">${icon('close')}</button><h2>주 고르기</h2><span class="bar-spacer"></span></header>
+    <div class="sheet-body" id="cal-body">${calendarBody(month)}</div></div>`);
+}
+
+function calendarBody(m) {
+  const ws = currentWeekStart(), t = S.today(), thisMonth = t.slice(0, 7);
+  const last = S.addDays(`${addMonths(m, 1)}-01`, -1);
+  const mt = monthTotals(m);
+  const rows = [];
+  for (let w = S.startOfWeek(`${m}-01`); w <= last; w = S.addDays(w, 7)) {
+    const days = Array.from({ length: 7 }, (_, i) => {
+      const d = S.addDays(w, i), ss = state.sessions.filter(s => s.date === d);
+      const mark = ss.some(S.isPerformed) ? ' done' : ss.length ? ' plan' : '';
+      return `<span class="cal-day${d.slice(0, 7) !== m ? ' out' : ''}${d === t ? ' today' : ''}"><b>${Number(d.slice(8))}</b><i class="cal-dot${mark}"></i></span>`;
+    }).join('');
+    const wt = totals(S.sessionsInWeek(state, w));
+    rows.push(`<button type="button" class="cal-week${w === ws ? ' on' : ''}" data-action="pick-week" data-week="${w}" aria-label="${S.shortDate(w)}부터 ${S.shortDate(S.addDays(w, 6))}까지${wt.distance ? `, ${num(wt.distance)}m` : ''}">${days}<span class="cal-total">${wt.distance ? dist(wt.distance) : ''}</span></button>`);
+  }
+  return `<div class="cal-head"><button type="button" class="icon-btn" data-action="cal-month" data-month="${addMonths(m, -1)}" aria-label="이전 달">${icon('left')}</button>
+      <strong>${m.slice(0, 4)}년 ${monthLabel(m)}</strong>
+      <button type="button" class="icon-btn" data-action="cal-month" data-month="${addMonths(m, 1)}" aria-label="다음 달">${icon('chevron')}</button></div>
+    <p class="cal-sum">${mt.count ? `${monthLabel(m)} 합계 <b>${dist(mt.distance)}</b> · ${num(mt.count)}회 · ${durText(mt.minutes)}` : `${monthLabel(m)}에는 아직 기록이 없어요.`}</p>
+    <div class="cal-dow" aria-hidden="true">${S.WEEKDAY_NAMES.map(d => `<span>${d}</span>`).join('')}<span>합계</span></div>
+    <div class="cal-rows">${rows.join('')}</div>
+    <p class="hint center">주를 누르면 그 주로 이동해요.${m !== thisMonth ? ` <button type="button" class="btn text small" data-action="cal-month" data-month="${thisMonth}">이번 달 보기</button>` : ''}</p>`;
+}
+
+async function pickWeek(w) {
+  if (sheet) await dropSheet();
+  weekOffset = weekOffsetOf(w);
+  if (view === 'week') { render(); window.scrollTo(0, 0); } else goTab('week');
 }
 
 // ---------- 설정 ----------
@@ -1071,18 +1112,6 @@ function openDetail(id) {
   openSheet('detail', html, { id });
 }
 
-// 세 가지 핵심 자세: 그림 한 장과 포인트 네 개
-function openGuide(key) {
-  const c = S.CORES.find(x => x.key === key), g = GUIDES[key];
-  if (!c || !g) return;
-  openSheet('guide', `<div class="sheet-wrap">
-    <header class="sheet-bar"><button type="button" class="icon-btn" data-action="close-sheet" aria-label="닫기">${icon('close')}</button><h2>${c.title} 바른 자세</h2><span class="bar-spacer"></span></header>
-    <div class="sheet-body">
-      <figure class="guide-art">${g.art}</figure>
-      <ol class="guide-points">${g.points.map(p => `<li>${esc(p)}</li>`).join('')}</ol>
-    </div></div>`);
-}
-
 function deleteSession(id) {
   const s = state.sessions.find(x => x.id === id);
   if (!s) return;
@@ -1121,7 +1150,6 @@ function saveForm(form) {
       r.changes = text(d.get('changes'));
       r.summary = text(d.get('summary'));
       r.done = d.has('done');
-      for (const c of S.CORES) r.assessments[c.key] = { value: String(d.get(`assess-${c.key}`) || 'unverified'), note: text(d.get(`note-${c.key}`)) };
       r.updatedAt = now;
       next.reviews[week] = r;
     }, { render: false });
@@ -1770,7 +1798,6 @@ document.addEventListener('click', async e => {
       break;
     }
     case 'delete-session': deleteSession(el.dataset.id); break;
-    case 'guide': openGuide(el.dataset.core); break;
     case 'edit-name': {
       const input = $('#f-name');
       input.readOnly = false;
@@ -1783,6 +1810,17 @@ document.addEventListener('click', async e => {
     case 'week-prev': weekOffset -= 1; render(); break;
     case 'week-next': weekOffset += 1; render(); break;
     case 'week-today': weekOffset = 0; render(); break;
+    case 'week-calendar': openCalendar(monthOfWeek(currentWeekStart())); break;
+    case 'open-calendar': openCalendar(el.dataset.month); break;
+    case 'cal-month': { const body = $('#cal-body'); if (body) body.innerHTML = calendarBody(el.dataset.month); break; }
+    case 'pick-week': pickWeek(el.dataset.week); break;
+    case 'chart-mode': {
+      chartMode = el.dataset.mode === 'month' ? 'month' : 'week';
+      storage.setItem('lanelog:chart', chartMode);
+      el.closest('.chart-card').outerHTML = distanceChart(currentWeekStart());
+      $(`.chart-card [data-mode="${chartMode}"]`)?.focus({ preventScroll: true });
+      break;
+    }
     case 'clear-filter': search = ''; filterStatus = ''; render(); break;
     case 'export': exportBackup(); break;
     case 'tour': startTour(); break;
