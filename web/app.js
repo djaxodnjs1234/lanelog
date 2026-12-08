@@ -2,11 +2,21 @@
 import * as S from './store.js';
 import * as Cloud from './cloud.js';
 import { createAuth, parseRedirect, linkErrorMessage, AuthError, AUTH_KEY, PROVIDERS } from './auth.js';
-import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
+import { SUPABASE_URL, SUPABASE_KEY, KAKAO_CHANNEL_URL, SUPPORT_EMAIL, DEVELOPER } from './config.js';
 
 const APP_VERSION = '1.1.0';
 const BUILD = '__BUILD__';
 const isLocalhost = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+
+// Play 스토어 앱(TWA)으로 열면 첫 화면의 referrer가 android-app://<패키지 이름> 이다.
+// 로그인하러 다른 사이트에 다녀오면 referrer가 바뀌므로, 이 탭이 열려 있는 동안은 기억해 둔다.
+const inPlayApp = (() => {
+  const fromApp = document.referrer.startsWith('android-app://');
+  try {
+    if (fromApp) sessionStorage.setItem('lanelog:twa', '1');
+    return fromApp || sessionStorage.getItem('lanelog:twa') === '1';
+  } catch { return fromApp; }
+})();
 
 // ---------- 저장 공간 (사생활 보호 모드처럼 막혀 있으면 메모리로 대체) ----------
 let storageVolatile = false;
@@ -76,7 +86,7 @@ const totals = list => S.totals(list, lapLength());
 const accountName = () => (session && !demoBackup ? session.user.name || '' : '');
 const displayName = () => state.settings.name || accountName();
 const routineTotal = () => S.STROKE_KEYS.reduce((a, k) => a + state.settings.routine[k], 0);
-const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isStandalone = () => inPlayApp || matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const isTypingInMain = () => {
   const a = document.activeElement;
   return !!(a && $('#main')?.contains(a) && a.matches('input, textarea, select'));
@@ -118,9 +128,21 @@ const ICONS = {
   shield: 'M12 3l8 3v6c0 4.6-3.4 8.4-8 9-4.6-.6-8-4.4-8-9V6zM9 12l2.2 2.2L15.5 10',
   up: 'M7 17 17 7M9 7h8v8',
   down: 'M7 7l10 10M17 9v8H9',
+  chat: 'M12 4c4.97 0 9 3.13 9 7s-4.03 7-9 7c-.8 0-1.57-.08-2.3-.23L5 20l1-3.6C4.15 15.1 3 13.17 3 11c0-3.87 4.03-7 9-7z',
+  mail: 'M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM3.5 6.5 12 13l8.5-6.5',
 };
 const icon = (name, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name] || ICONS.wave}"/></svg>`;
 const BRAND_MARK = '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 12.5q3-3.5 6 0t6 0 6 0 6 0M4 20.5q3-3.5 6 0t6 0 6 0 6 0"/></svg>';
+
+// ---------- 문의하기 (카카오톡 채널 1:1 채팅, 이메일). config.js에서 비워 두면 그 버튼은 숨긴다 ----------
+const supportMailto = () => {
+  const q = new URLSearchParams({ subject: '[레인로그] 문의', body: `\n\n\n---\n레인로그 ${APP_VERSION}${BUILD.startsWith('__') ? '' : ` · ${BUILD}`}${inPlayApp ? ' · Play 앱' : ''}` });
+  return `mailto:${SUPPORT_EMAIL}?${q.toString().replace(/\+/g, '%20')}`;
+};
+const supportLinks = () => [
+  KAKAO_CHANNEL_URL && { href: KAKAO_CHANNEL_URL, icon: 'chat', label: '카카오톡으로 문의', short: '카카오톡 문의', sub: `${DEVELOPER} 채널 1:1 채팅` },
+  SUPPORT_EMAIL && { href: supportMailto(), icon: 'mail', label: '이메일로 문의', short: '이메일 문의', sub: SUPPORT_EMAIL },
+].filter(Boolean);
 
 const pill = status => `<span class="pill ${S.STATUS_TONE[status] || 'gray'}">${esc(status)}</span>`;
 const chipRadio = (name, value, label, checked) =>
@@ -302,7 +324,11 @@ function renderLanding() {
         ['cloud', '휴대폰과 PC 어디서나', '같은 계정으로 로그인하면 기록이 자동으로 맞춰져요. 수영장에서 인터넷이 안 돼도 기록돼요.'],
       ].map(([ic, t, d]) => `<div class="feature"><span class="soft-icon">${icon(ic)}</span><div><strong>${t}</strong><p>${d}</p></div></div>`).join('')}
     </section>
-    <footer class="landing-foot"><a href="./terms.html">이용약관</a><span aria-hidden="true">·</span><a href="./privacy.html"><b>개인정보처리방침</b></a><p>레인로그 ${APP_VERSION}</p></footer>
+    <footer class="landing-foot">
+      <a href="./terms.html">이용약관</a><span aria-hidden="true">·</span><a href="./privacy.html"><b>개인정보처리방침</b></a><span aria-hidden="true">·</span><a href="./delete-account.html">계정 삭제</a>
+      ${supportLinks().length ? `<span class="foot-break" aria-hidden="true"></span><span>문의</span>${supportLinks().map(l => `<a href="${esc(l.href)}"${l.icon === 'chat' ? ' target="_blank" rel="noopener"' : ''}>${l.short}</a>`).join('<span aria-hidden="true">·</span>')}` : ''}
+      <p>레인로그 ${APP_VERSION} · made by ${DEVELOPER}</p>
+    </footer>
   </div>`;
 }
 
@@ -678,12 +704,23 @@ function viewSettings() {
       ${installRow()}
       <button class="list-btn" data-action="tour">${icon('play')}<span class="grow">사용법 둘러보기</span>${icon('chevron')}</button>
       ${swUpdate ? `<button class="list-btn" data-action="apply-update">${icon('sync')}<span class="grow">새 버전으로 바꾸기</span>${icon('chevron')}</button>` : ''}
-      <p class="foot-note">레인로그 ${APP_VERSION}${BUILD.startsWith('__') ? ' (개발용)' : ` · ${BUILD}`}${storageVolatile ? '<br><b>이 브라우저는 저장 공간을 막아 두어서, 창을 닫으면 기록이 사라질 수 있어요.</b>' : ''}</p>
+      <p class="foot-note">레인로그 ${APP_VERSION}${BUILD.startsWith('__') ? ' (개발용)' : ` · ${BUILD}`}<br>made by ${DEVELOPER}${storageVolatile ? '<br><b>이 브라우저는 저장 공간을 막아 두어서, 창을 닫으면 기록이 사라질 수 있어요.</b>' : ''}</p>
     </section>
-    ${session && !demoBackup ? privacyCard() : ''}`;
+    ${session && !demoBackup ? privacyCard() : ''}
+    ${supportCard()}`;
+}
+
+function supportCard() {
+  const links = supportLinks();
+  if (!links.length) return '';
+  return `<section class="card support-card"><div class="card-head"><h3>${icon('chat')}문의하기</h3></div>
+    <p class="muted small">안 되는 기능이나 바랐으면 하는 점을 알려 주세요. 확인하고 답장 드릴게요.</p>
+    ${links.map(l => `<a class="list-btn" href="${esc(l.href)}"${l.icon === 'chat' ? ' target="_blank" rel="noopener"' : ''}>${icon(l.icon)}<span class="grow">${l.label}<small>${esc(l.sub)}</small></span>${icon('external')}</a>`).join('')}
+  </section>`;
 }
 
 function installRow() {
+  if (inPlayApp) return `<p class="list-note">${icon('check')}<span>Play 스토어 앱으로 실행 중이에요.</span></p>`;
   if (isStandalone()) return `<p class="list-note">${icon('check')}<span>홈 화면 앱으로 실행 중이에요.</span></p>`;
   if (installPrompt) return `<button class="list-btn" data-action="install">${icon('phone')}<span class="grow">홈 화면에 앱 설치</span>${icon('chevron')}</button>`;
   return `<p class="list-note">${icon('phone')}<span>Chrome 메뉴(⋮)에서 <b>홈 화면에 추가</b>를 누르면 앱처럼 쓸 수 있어요.</span></p>`;
@@ -1491,6 +1528,14 @@ function demoState() {
     return { ...S.newSession(date, now - (14 - offset) * 3600000), strokes, total, reps: Math.round(total / 25), minutes, status: date > t ? '연습 예정' : '완료', memo, ...extra };
   };
   const sessions = [
+    // 최근 6주 거리 그래프가 비어 보이지 않도록 몇 주 전부터 조금씩 늘어나는 기록
+    mk(-33, 150, 0, 0, 40, '킥판 잡고 발차기 위주. 25m 가는 데도 숨이 차요.'),
+    mk(-30, 150, 25, 0, 40, ''),
+    mk(-26, 200, 25, 0, 45, '음파 호흡 연습. 물속에서 코로 내쉬는 게 아직 어색해요.'),
+    mk(-23, 200, 50, 0, 45, ''),
+    mk(-19, 200, 50, 25, 45, '평영 발차기를 처음 배웠어요.'),
+    mk(-17, 250, 25, 0, 45, ''),
+    mk(-14, 250, 50, 0, 50, '자유형 25m를 두 번 쉬고 완주.'),
     mk(-12, 200, 50, 0, 45, '처음으로 쉬지 않고 두 바퀴. 호흡할 때 고개가 들려서 다리가 가라앉았어요.'),
     mk(-10, 250, 50, 25, 50, '배영에서 똑바로 가기가 어려웠어요.', { rpe: 6 }),
     mk(-7, 250, 0, 0, 45, '레인이 붐벼서 자유형만. 후반 50m에서 호흡 간격이 짧아졌어요.'),
@@ -1947,6 +1992,8 @@ window.addEventListener('resize', () => { if (tour) positionTour(); });
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') { flushAutosave(); return; }
+  // Play 앱에서 로그인하다 돌아오는 주소가 Chrome 탭에서 열린 경우: 로그인은 그쪽에서 끝났으니 다시 연다
+  if (!session && auth?.load()) { location.reload(); return; }
   if (S.today() !== currentDay) softRender();
   runSync();
 });

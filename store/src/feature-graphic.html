@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>레인로그 그래픽 이미지 (1024×500)</title>
+<!-- scripts/store-images.mjs 가 이 페이지를 1024×500으로 찍어 store/feature-graphic.png 로 저장한다.
+     오른쪽 휴대폰 화면은 같은 스크립트가 먼저 찍은 store/screenshots/01-home.png 를 쓴다. -->
+<style>
+  html, body { margin: 0; width: 1024px; height: 500px; overflow: hidden; }
+  body {
+    font-family: "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif;
+    background: linear-gradient(160deg, #e6f5ee 0%, #bfe6d6 55%, #9fd5c2 100%);
+    color: #132b29; position: relative;
+  }
+  .lanes { position: absolute; inset: 0; }
+  .copy { position: absolute; left: 88px; top: 0; bottom: 0; width: 520px; display: flex; flex-direction: column; justify-content: center; gap: 18px; }
+  .brand { display: flex; align-items: center; gap: 18px; }
+  .brand svg { width: 84px; height: 84px; filter: drop-shadow(0 6px 14px rgb(16 60 50 / .22)); }
+  .brand b { font-size: 60px; font-weight: 800; letter-spacing: -2px; }
+  h1 { margin: 6px 0 0; font-size: 38px; line-height: 1.32; font-weight: 800; letter-spacing: -1.2px; }
+  p { margin: 0; font-size: 21px; font-weight: 600; color: #2f5a52; letter-spacing: -.3px; }
+  .phone {
+    position: absolute; right: 96px; top: 52px; width: 270px; height: 520px; border-radius: 38px;
+    background: #132b29; padding: 10px; box-sizing: border-box;
+    box-shadow: 0 24px 60px rgb(16 60 50 / .35);
+  }
+  .phone img { display: block; width: 250px; border-radius: 29px; }
+</style>
+</head>
+<body>
+  <svg class="lanes" viewBox="0 0 1024 500" aria-hidden="true">
+    <g stroke="#f7fbf3" stroke-width="5" stroke-dasharray="3 16" stroke-linecap="round" opacity=".75"><path d="M0 120h1024M0 250h1024M0 380h1024"/></g>
+    <g stroke="#6fb59f" stroke-width="4" fill="none" stroke-linecap="round" opacity=".55"><path d="M560 76q14-11 28 0t28 0 28 0"/><path d="M70 440q14-11 28 0t28 0 28 0 28 0"/><path d="M600 452q12-9 24 0t24 0"/></g>
+  </svg>
+  <div class="copy">
+    <div class="brand">
+      <svg viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="116" fill="#19765e"/><path d="M104 214q38-42 76 0t76 0 76 0 76 0" fill="none" stroke="#bdf0d6" stroke-width="36" stroke-linecap="round"/><path d="M104 314q38-42 76 0t76 0 76 0 76 0" fill="none" stroke="#ffffff" stroke-width="36" stroke-linecap="round"/></svg>
+      <b>레인로그</b>
+    </div>
+    <h1>수영 끝나고 1분,<br>한 레인씩 쌓이는 기록</h1>
+    <p>영법별 거리 · 주간 복기 · 휴대폰과 PC 어디서나</p>
+  </div>
+  <div class="phone"><img src="../screenshots/01-home.png" alt=""></div>
+</body>
+</html>

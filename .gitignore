@@ -4,3 +4,11 @@ coverage/
 .env*
 *.pem
 *.log
+
+# Play 앱 서명 키와 비밀번호 (PWABuilder가 만든 것). 절대 저장소에 넣지 않는다
+*.keystore
+*.jks
+signing-key-info.txt
+*.aab
+*.apk
+*Google Play package*.zip

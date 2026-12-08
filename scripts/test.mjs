@@ -504,6 +504,22 @@ test('로그인: 돌아온 주소 읽기', () => {
   assert.match(parseRedirect('', '#error=server_error&error_description=Unable+to+exchange').error, /Unable to exchange/);
 });
 
+// ---------- 배포 파일 ----------
+
+test('오프라인 저장 목록(sw.js ASSETS)의 파일이 모두 있음', async () => {
+  const { readFile, access } = await import('node:fs/promises');
+  const sw = await readFile(new URL('../web/sw.js', import.meta.url), 'utf8');
+  const list = /const ASSETS = \[([\s\S]*?)\];/.exec(sw)[1].match(/'\.\/[^']*'/g).map(x => x.slice(3, -1)).filter(Boolean);
+  assert.ok(list.includes('delete-account.html'));
+  for (const f of list) await access(new URL(`../web/${f}`, import.meta.url));
+});
+
+test('문의처: 지원 이메일이 있고, 카카오톡 주소는 비었거나 채널 1:1 채팅 주소', async () => {
+  const C = await import('../web/config.js');
+  assert.match(C.SUPPORT_EMAIL, /^[^@\s]+@[^@\s]+\.[a-z]+$/);
+  if (C.KAKAO_CHANNEL_URL) assert.match(C.KAKAO_CHANNEL_URL, /^https:\/\/pf\.kakao\.com\/_[A-Za-z0-9]+\/chat$/);
+});
+
 for (const [name, fn] of tests) {
   try {
     await fn();

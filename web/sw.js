@@ -3,7 +3,7 @@
 const CACHE = 'lanelog-__BUILD__';
 const ASSETS = [
   './', './index.html', './style.css', './app.js', './store.js', './cloud.js', './auth.js', './config.js', './manifest.webmanifest',
-  './privacy.html', './terms.html',
+  './privacy.html', './terms.html', './delete-account.html', './doc.js',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/maskable-512.png',
   './icons/shortcut-new-96.png', './icons/shortcut-week-96.png',
 ];
