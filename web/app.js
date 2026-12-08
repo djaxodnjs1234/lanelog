@@ -59,6 +59,8 @@ let claimedCount = 0;
 let installPrompt = null;
 let currentDay = S.today();
 let tour = null;
+let swUpdate = null;            // 받아 두고 아직 바꾸지 않은 새 버전 (registerServiceWorker)
+let applyUpdate = () => {};
 
 // ---------- 유틸 ----------
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -634,6 +636,7 @@ function viewSettings() {
     <section class="card"><div class="card-head"><h3>${icon('phone')}앱</h3></div>
       ${installRow()}
       <button class="list-btn" data-action="tour">${icon('play')}<span class="grow">사용법 둘러보기</span>${icon('chevron')}</button>
+      ${swUpdate ? `<button class="list-btn" data-action="apply-update">${icon('sync')}<span class="grow">새 버전으로 바꾸기</span>${icon('chevron')}</button>` : ''}
       <p class="foot-note">레인로그 ${APP_VERSION}${BUILD.startsWith('__') ? ' (개발용)' : ` · ${BUILD}`}${storageVolatile ? '<br><b>이 브라우저는 저장 공간을 막아 두어서, 창을 닫으면 기록이 사라질 수 있어요.</b>' : ''}</p>
     </section>
     ${session && !demoBackup ? privacyCard() : ''}`;
@@ -1801,6 +1804,7 @@ document.addEventListener('click', async e => {
       break;
     case 'sync-now': runSync({ manual: true }); break;
     case 'logout': logout(); break;
+    case 'apply-update': applyUpdate(); break;
     case 'link': linkProvider(el.dataset.provider, el); break;
     case 'unlink': unlinkProvider(el.dataset.provider, el.dataset.identity, el); break;
     case 'reload-identities': identityState.error = false; paintIdentities(); loadIdentities({ force: true }); break;
@@ -1929,20 +1933,44 @@ window.addEventListener('storage', e => {
 
 // ---------- 서비스 워커 (오프라인 사용, 업데이트 알림) ----------
 
+// 새 버전 적용: 앱 파일은 기기에 저장한 사본을 먼저 열기 때문에, 새 버전을 받아 두기만 하고 바꾸지 않으면
+// PC처럼 탭을 계속 열어 두는 곳에서는 예전 버전에 머문다. 그래서
+// - 앱을 막 열었거나 다른 창에서 돌아온 참이면(하던 일이 없으면) 바로 새 버전으로 바꾸고
+// - 쓰는 중이면 알림과 설정의 버튼으로 알려 준다. 다른 창에서 돌아올 때와 한 시간마다 새 버전을 확인한다.
 function registerServiceWorker() {
   if (!('serviceWorker' in navigator) || /^(localhost|127\.0\.0\.1)$/.test(location.hostname)) return;
-  let userAccepted = false;
+  let reloading = false;
+  let freshAt = Date.now(); // 앱을 연 때, 다른 창에서 돌아온 때
+  const busy = () => !!(sheet || tour || isTypingInMain());
+  applyUpdate = () => {
+    if (!swUpdate || reloading) return;
+    reloading = true;
+    flushAutosave();
+    swUpdate.postMessage('skip-waiting');
+  };
+  const offer = w => {
+    if (!navigator.serviceWorker.controller) return; // 처음 설치라 이미 최신
+    swUpdate = w;
+    if (Date.now() - freshAt < 10000 && !busy()) { applyUpdate(); return; }
+    snack('새 버전이 준비됐어요.', { action: '새로고침', timeout: 15000, onAction: () => applyUpdate() });
+    if (view === 'settings') softRender();
+  };
   navigator.serviceWorker.register('./sw.js').then(reg => {
+    if (reg.waiting) offer(reg.waiting); // 지난번에 받아 두고 아직 못 바꾼 새 버전
     reg.addEventListener('updatefound', () => {
       const w = reg.installing;
-      w?.addEventListener('statechange', () => {
-        if (w.state === 'installed' && navigator.serviceWorker.controller) {
-          snack('새 버전이 준비됐어요.', { action: '새로고침', timeout: 15000, onAction: () => { userAccepted = true; w.postMessage('skip-waiting'); } });
-        }
-      });
+      w?.addEventListener('statechange', () => { if (w.state === 'installed') offer(w); });
     });
+    const check = () => { reg.update().catch(() => { /* 오프라인 */ }); };
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible') return;
+      freshAt = Date.now();
+      if (swUpdate && !busy()) applyUpdate(); else check();
+    });
+    setInterval(check, 60 * 60 * 1000);
   }).catch(() => { /* 오프라인 기능 없이 동작 */ });
-  navigator.serviceWorker.addEventListener('controllerchange', () => { if (userAccepted) location.reload(); });
+  // 다른 탭에서 새 버전으로 바꿨을 때도, 하던 일이 없으면 이 탭을 새로 연다
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (reloading || !busy()) location.reload(); });
 }
 
 // ---------- 시작 ----------
