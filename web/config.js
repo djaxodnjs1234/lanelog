@@ -6,6 +6,6 @@ export const SUPABASE_KEY = 'sb_publishable_X22FROqL8JhogHadLFy9DQ_NDPdlq5B';
 
 // 고객 문의. 비어 있으면 그 버튼과 링크를 숨겨요.
 // 카카오톡 채널 1:1 채팅 주소는 채널 홈 주소 뒤에 /chat 을 붙인 것 (예: https://pf.kakao.com/_AbCdE/chat)
-export const KAKAO_CHANNEL_URL = '';
+export const KAKAO_CHANNEL_URL = 'https://pf.kakao.com/_YqAxmX/chat';
 export const SUPPORT_EMAIL = 'maesil.app@gmail.com';
 export const DEVELOPER = '매실';
