@@ -520,6 +520,16 @@ test('문의처: 지원 이메일이 있고, 카카오톡 주소는 비었거나
   if (C.KAKAO_CHANNEL_URL) assert.match(C.KAKAO_CHANNEL_URL, /^https:\/\/pf\.kakao\.com\/_[A-Za-z0-9]+\/chat$/);
 });
 
+test('개발자 이름이 안내 문서와 index.html에도 모두 적혀 있음', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const C = await import('../web/config.js');
+  assert.ok(C.DEVELOPERS.length > 0);
+  for (const f of ['index.html', 'privacy.html', 'terms.html', 'delete-account.html']) {
+    const html = await readFile(new URL(`../web/${f}`, import.meta.url), 'utf8');
+    for (const n of C.DEVELOPERS) assert.ok(html.includes(n), `${f}에 ${n}이(가) 없어요`);
+  }
+});
+
 for (const [name, fn] of tests) {
   try {
     await fn();

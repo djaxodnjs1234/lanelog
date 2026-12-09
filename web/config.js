@@ -9,3 +9,5 @@ export const SUPABASE_KEY = 'sb_publishable_X22FROqL8JhogHadLFy9DQ_NDPdlq5B';
 export const KAKAO_CHANNEL_URL = 'https://pf.kakao.com/_YqAxmX/chat';
 export const SUPPORT_EMAIL = 'maesil.app@gmail.com';
 export const DEVELOPER = '매실';
+// 레인로그를 만든 사람. 첫 화면과 설정 아래에 보여요. 바꾸면 index.html의 author와 안내 문서(privacy, terms, delete-account)도 같이 고쳐요.
+export const DEVELOPERS = ['엄태원', '김건우', '박준석'];

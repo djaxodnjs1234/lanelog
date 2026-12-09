@@ -2,7 +2,7 @@
 import * as S from './store.js';
 import * as Cloud from './cloud.js';
 import { createAuth, parseRedirect, linkErrorMessage, AuthError, AUTH_KEY, PROVIDERS } from './auth.js';
-import { SUPABASE_URL, SUPABASE_KEY, KAKAO_CHANNEL_URL, SUPPORT_EMAIL, DEVELOPER } from './config.js';
+import { SUPABASE_URL, SUPABASE_KEY, KAKAO_CHANNEL_URL, SUPPORT_EMAIL, DEVELOPER, DEVELOPERS } from './config.js';
 
 const APP_VERSION = '1.1.0';
 const BUILD = '__BUILD__';
@@ -327,7 +327,7 @@ function renderLanding() {
     <footer class="landing-foot">
       <a href="./terms.html">이용약관</a><span aria-hidden="true">·</span><a href="./privacy.html"><b>개인정보처리방침</b></a><span aria-hidden="true">·</span><a href="./delete-account.html">계정 삭제</a>
       ${supportLinks().length ? `<span class="foot-break" aria-hidden="true"></span><span>문의</span>${supportLinks().map(l => `<a href="${esc(l.href)}"${l.icon === 'chat' ? ' target="_blank" rel="noopener"' : ''}>${l.short}</a>`).join('<span aria-hidden="true">·</span>')}` : ''}
-      <p>레인로그 ${APP_VERSION} · made by ${DEVELOPER}</p>
+      <p>레인로그 ${APP_VERSION} · made by ${DEVELOPER}<br>개발자 ${DEVELOPERS.join(' · ')}</p>
     </footer>
   </div>`;
 }
@@ -704,7 +704,7 @@ function viewSettings() {
       ${installRow()}
       <button class="list-btn" data-action="tour">${icon('play')}<span class="grow">사용법 둘러보기</span>${icon('chevron')}</button>
       ${swUpdate ? `<button class="list-btn" data-action="apply-update">${icon('sync')}<span class="grow">새 버전으로 바꾸기</span>${icon('chevron')}</button>` : ''}
-      <p class="foot-note">레인로그 ${APP_VERSION}${BUILD.startsWith('__') ? ' (개발용)' : ` · ${BUILD}`}<br>made by ${DEVELOPER}${storageVolatile ? '<br><b>이 브라우저는 저장 공간을 막아 두어서, 창을 닫으면 기록이 사라질 수 있어요.</b>' : ''}</p>
+      <p class="foot-note">레인로그 ${APP_VERSION}${BUILD.startsWith('__') ? ' (개발용)' : ` · ${BUILD}`}<br>made by ${DEVELOPER}<br>개발자 ${DEVELOPERS.join(' · ')}${storageVolatile ? '<br><b>이 브라우저는 저장 공간을 막아 두어서, 창을 닫으면 기록이 사라질 수 있어요.</b>' : ''}</p>
     </section>
     ${session && !demoBackup ? privacyCard() : ''}
     ${supportCard()}`;
