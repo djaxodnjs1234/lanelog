@@ -80,6 +80,7 @@ npm test               # 데이터 모델·병합·압축·Supabase 동기화·�
 | `web/sw.js`, `web/manifest.webmanifest` | 오프라인 사용과 홈 화면 설치(PWA) |
 | `store/` | Google Play 등록 자료 (웹에 배포되지 않음) |
 | `scripts/store-images.mjs` | 스토어 스크린샷과 그래픽 이미지 만들기 |
+| `docs/레인로그_소개_및_사용법.pdf` | 프로젝트 소개와 사용법 (A4 4쪽, 실제 화면과 개발자 표시 캡처 포함. 웹에 배포되지 않음) |
 
 ## 배포 (GitHub Pages)
 
