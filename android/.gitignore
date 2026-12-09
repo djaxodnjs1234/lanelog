@@ -1,0 +1,13 @@
+# Gradle 빌드 결과와 캐시
+.gradle/
+build/
+app/build/
+local.properties
+.idea/
+*.iml
+# 만든 앱 파일과 서명 키 (바탕화면 레인로그_Play_앱 폴더에 둔다)
+*.apk
+*.aab
+*.keystore
+*.jks
+*.idsig

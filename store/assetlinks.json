@@ -3,10 +3,10 @@
     "relation": ["delegate_permission/common.handle_all_urls"],
     "target": {
       "namespace": "android_app",
-      "package_name": "dev.maesil.lanelog",
+      "package_name": "app.maesil.lanelog",
       "sha256_cert_fingerprints": [
-        "여기에_Play_앱_서명_키_SHA-256 (Play Console › 설정 › 앱 무결성 › 앱 서명 › 앱 서명 키 인증서)",
-        "여기에_업로드_키_SHA-256 (PWABuilder zip의 assetlinks.json에 있던 값 = 업로드 키 인증서)"
+        "B1:39:E4:36:F1:5F:4B:8C:3C:6E:65:4F:C9:B0:31:53:0D:9E:19:B3:28:27:ED:0C:88:FE:EC:5B:01:87:45:4D",
+        "여기에_Play_앱_서명_키_SHA-256 (Play Console › 설정 › 앱 무결성 › 앱 서명 › 앱 서명 키 인증서)"
       ]
     }
   }

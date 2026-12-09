@@ -11,7 +11,7 @@ Play Console › 사용자 늘리기 › 스토어 등록정보 › 기본 스�
 레인로그 · 나의 수영 기록
 ```
 
-15자. 홈 화면 아이콘 아래 이름은 PWABuilder의 Launcher name(`레인로그`)이 정해요.
+15자. 홈 화면 아이콘 아래 이름은 `android/twa-manifest.json`의 `launcherName`(`레인로그`)이 정해요.
 
 ### 간단한 설명 (80자 이내)
 

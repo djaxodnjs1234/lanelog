@@ -5,7 +5,7 @@ Play Console › 정책 및 프로그램(또는 ‘앱 콘텐츠’) 화면의 �
 
 | 값 | |
 | --- | --- |
-| 패키지 이름 | `dev.maesil.lanelog` |
+| 패키지 이름 | `app.maesil.lanelog` |
 | 개인정보처리방침 | `https://djaxodnjs1234.github.io/lanelog/privacy.html` |
 | 계정 삭제 안내 | `https://djaxodnjs1234.github.io/lanelog/delete-account.html` |
 | 연락처 이메일 | `maesil.app@gmail.com` |
@@ -92,7 +92,7 @@ Settings > 개인정보 (Privacy) > 회원 탈퇴 (Delete account).
 
 ## 8. 광고 ID
 
-**아니요** (광고 ID를 쓰지 않아요). PWABuilder가 만든 앱에는 광고 ID 권한이 없어요. 만약 업로드 뒤 Play Console이 `AD_ID` 권한을 찾았다고 경고하면 알려 주세요.
+**아니요** (광고 ID를 쓰지 않아요). 만든 앱(1.0.0)의 권한을 확인했고 `AD_ID` 권한이 없어요. 만약 업로드 뒤 Play Console이 `AD_ID` 권한을 찾았다고 경고하면 알려 주세요.
 
 ## 9. 데이터 보안 (Data safety)
 

@@ -85,7 +85,7 @@ npm test               # 데이터 모델·병합·압축·Supabase 동기화·�
 
 ## Google Play 출시 (TWA)
 
-Play 앱은 PWABuilder가 만든 TWA(Trusted Web Activity)예요. 앱이 폰의 Chrome으로 배포 주소를 열기 때문에 웹을 고치면 앱도 바로 바뀌고, 앱 업데이트를 따로 올릴 일은 거의 없어요. 패키지 이름은 `dev.maesil.lanelog`, 개발사는 매실(Maesil)이에요.
+Play 앱은 [Bubblewrap](https://github.com/GoogleChromeLabs/bubblewrap)으로 만든 TWA(Trusted Web Activity)예요(`android/`). 앱이 폰의 Chrome으로 배포 주소를 열기 때문에 웹을 고치면 앱도 바로 바뀌고, 앱 업데이트를 따로 올릴 일은 거의 없어요. 패키지 이름은 `app.maesil.lanelog`, 개발사는 매실(Maesil)이에요.
 
 | 파일 | 내용 |
 | --- | --- |
@@ -94,18 +94,34 @@ Play 앱은 PWABuilder가 만든 TWA(Trusted Web Activity)예요. 앱이 폰의 
 | `store/twa-notes.md` | Play 앱에서 카카오·Google 로그인할 때 확인할 점과 테스트 목록 |
 | `store/screenshots/` | 휴대전화 스크린샷 6장 (1080×1920, 예시 기록 화면) |
 | `store/feature-graphic.png` | 그래픽 이미지 1024×500 (`store/src/feature-graphic.html`로 만듦) |
-| `store/assetlinks.json` | 주소창을 없애는 Digital Asset Links 파일 틀 |
+| `store/assetlinks.json` | 주소창을 없애는 Digital Asset Links 파일 틀 (업로드 키 지문은 채워 둠) |
+| `android/` | Android 프로젝트. 설정은 `android/twa-manifest.json` 하나에 모여 있어요 |
 
 - 스크린샷과 그래픽 이미지 다시 만들기: `node scripts/store-images.mjs` (Mac의 Chrome을 헤드리스로 씀. 경로가 다르면 `CHROME=…`). ‘가입 전에 둘러보기’의 예시 기록을 찍고, 예시 화면 표시는 사진에서 빼요.
 - Play 앱 안에서 열리면(첫 화면 `document.referrer`가 `android-app://`) 탭이 열려 있는 동안 기억해 두고, ‘홈 화면에 설치’ 카드를 숨기고 설정에 ‘Play 스토어 앱으로 실행 중이에요’를 보여요.
-- **서명 키는 저장소에 넣지 않아요.** PWABuilder zip의 `signing.keystore`, `signing-key-info.txt`, `.aab`·`.apk`는 `.gitignore`에 있어요. OneDrive 개인 폴더 같은 곳에 따로 백업해요.
+- **서명 키는 저장소에 넣지 않아요.** 업로드 키(`lanelog-upload.keystore`, 별칭 `upload`)와 비밀번호 파일은 바탕화면 `레인로그_Play_앱/서명키/`에 있어요. OneDrive 개인 폴더 같은 곳에 따로 백업해요. `*.keystore`, `.aab`·`.apk`는 `.gitignore`에 있어요.
+
+### 앱 파일 다시 만들기 (앱 설정을 바꾸거나 버전을 올릴 때만)
+
+Homebrew의 `openjdk@17`, `android-commandlinetools`(`~/.bubblewrap/config.json`에 경로)와 Node가 필요해요. 웹 화면만 고쳤다면 이 과정은 필요 없어요.
+
+```sh
+npm install -g @bubblewrap/cli
+cd android
+bubblewrap update        # twa-manifest.json을 고친 뒤: 프로젝트를 다시 만들고 versionCode를 1 올림
+KD=~/Desktop/레인로그_Play_앱/서명키
+export BUBBLEWRAP_KEYSTORE_PASSWORD=…  BUBBLEWRAP_KEY_PASSWORD=…   # 서명키_정보.txt의 비밀번호
+bubblewrap build --skipPwaValidation --signingKeyPath=$KD/lanelog-upload.keystore --signingKeyAlias=upload
+```
+
+`app-release-bundle.aab`는 Play Console에 올리고, `app-release-signed.apk`는 폰에 직접 설치해 시험할 때 써요. Play에 올리는 버전은 `versionCode`가 매번 커야 해요.
 
 ### assetlinks.json 올리기 (주소창 없애기)
 
 TWA는 앱과 사이트가 같은 주인인지 `https://djaxodnjs1234.github.io/.well-known/assetlinks.json`으로 확인해요. 이 주소는 레인로그 저장소가 아니라 **블로그 저장소** `djaxodnjs1234/djaxodnjs1234.github.io`(Jekyll)가 내보내는 자리예요.
 
 1. Play Console › 설정 › 앱 무결성 › 앱 서명에서 **앱 서명 키 인증서**의 SHA-256 지문을 복사해요.
-2. PWABuilder zip 안의 `assetlinks.json`에 있던 지문(업로드 키)과 1의 지문을 `store/assetlinks.json` 틀의 두 자리에 넣어요. 지문은 `AB:CD:…` 형식 그대로예요.
+2. `store/assetlinks.json` 틀에는 업로드 키 지문이 이미 있어요. 남은 자리에 1의 지문을 넣어요. 지문은 `AB:CD:…` 형식 그대로예요.
 3. 블로그 저장소에 `.well-known/assetlinks.json`으로 그 내용을 커밋해요.
 4. Jekyll은 점(.)으로 시작하는 폴더를 내보내지 않으므로, 블로그 저장소 `_config.yml`의 `include:` 목록에 `- .well-known`을 더해요(`include:`가 없으면 파일 끝에 새로 만들어요).
 5. 몇 분 뒤 `https://djaxodnjs1234.github.io/.well-known/assetlinks.json`이 JSON으로 열리는지 확인해요.

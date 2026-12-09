@@ -1,0 +1,60 @@
+{
+  "packageId": "app.maesil.lanelog",
+  "host": "djaxodnjs1234.github.io",
+  "name": "레인로그 · 나의 수영 기록",
+  "launcherName": "레인로그",
+  "display": "standalone",
+  "themeColor": "#F2F6F4",
+  "themeColorDark": "#0E1A1A",
+  "navigationColor": "#F2F6F4",
+  "navigationColorDark": "#0E1A1A",
+  "navigationDividerColor": "#E0E8E4",
+  "navigationDividerColorDark": "#243837",
+  "backgroundColor": "#F2F6F4",
+  "enableNotifications": false,
+  "startUrl": "/lanelog/",
+  "iconUrl": "https://djaxodnjs1234.github.io/lanelog/icons/icon-512.png",
+  "maskableIconUrl": "https://djaxodnjs1234.github.io/lanelog/icons/maskable-512.png",
+  "splashScreenFadeOutDuration": 300,
+  "signingKey": {
+    "path": "./android.keystore",
+    "alias": "upload"
+  },
+  "appVersionName": "1.0.0",
+  "appVersionCode": 1,
+  "shortcuts": [
+    {
+      "name": "연습 기록하기",
+      "shortName": "기록하기",
+      "url": "https://djaxodnjs1234.github.io/lanelog/?new=1",
+      "chosenIconUrl": "https://djaxodnjs1234.github.io/lanelog/icons/shortcut-new-96.png"
+    },
+    {
+      "name": "주간 복기",
+      "shortName": "주간 복기",
+      "url": "https://djaxodnjs1234.github.io/lanelog/#/week",
+      "chosenIconUrl": "https://djaxodnjs1234.github.io/lanelog/icons/shortcut-week-96.png"
+    }
+  ],
+  "generatorApp": "bubblewrap-cli",
+  "webManifestUrl": "https://djaxodnjs1234.github.io/lanelog/manifest.webmanifest",
+  "fallbackType": "customtabs",
+  "features": {},
+  "alphaDependencies": {
+    "enabled": false
+  },
+  "enableSiteSettingsShortcut": true,
+  "isChromeOSOnly": false,
+  "isMetaQuest": false,
+  "fullScopeUrl": "https://djaxodnjs1234.github.io/lanelog/",
+  "minSdkVersion": 24,
+  "orientation": "default",
+  "fingerprints": [],
+  "additionalTrustedOrigins": [],
+  "retainedBundles": [],
+  "protocolHandlers": [],
+  "fileHandlers": [],
+  "launchHandlerClientMode": "",
+  "displayOverride": [],
+  "appVersion": "1.0.0"
+}

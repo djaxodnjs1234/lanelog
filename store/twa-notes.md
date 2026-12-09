@@ -1,6 +1,6 @@
 # Play 앱(TWA)에서 로그인할 때 확인할 점
 
-레인로그 Play 앱은 PWABuilder가 만든 TWA(Trusted Web Activity)예요. 앱 안에서 실제로는 폰의 Chrome이
+레인로그 Play 앱(`app.maesil.lanelog`)은 Bubblewrap으로 만든 TWA(Trusted Web Activity)예요(`android/` 폴더). 앱 안에서 실제로는 폰의 Chrome이
 `https://djaxodnjs1234.github.io/lanelog/`를 열어요. 그래서 로그인 흐름은 웹과 같고, Supabase·카카오·Google의
 돌아올 주소 설정도 **바꿀 것이 없어요.**
 
@@ -16,12 +16,12 @@
 
 | 상황 | 무슨 일이 생기나 | 대응 |
 | --- | --- | --- |
-| PWABuilder의 **Fallback behavior**를 Web View로 고름 | 폰에 TWA를 지원하는 브라우저가 없을 때 WebView로 열리는데, Google은 WebView 로그인을 막아요(`disallowed_useragent`). | PWABuilder에서 **Custom Tabs**(기본값)로 둬요. |
+| 대체 방식(fallbackType)이 WebView | 폰에 TWA를 지원하는 브라우저가 없을 때 WebView로 열리는데, Google은 WebView 로그인을 막아요(`disallowed_useragent`). | `android/twa-manifest.json`의 `fallbackType`을 `customtabs`로 해 두었어요. 바꾸지 마세요. |
 | 카카오 로그인 화면에서 **‘카카오톡으로 로그인’**을 눌러 카카오톡 앱으로 다녀옴 | 대부분 원래 화면으로 돌아와 이어져요. 기본 브라우저가 Chrome이 아니면(예: 삼성 인터넷) 돌아오는 주소가 **다른 브라우저**에서 열릴 수 있어요. 그 브라우저에는 확인 값이 없어서 “로그인을 시작한 기기 정보가 없어요”가 떠요. | 비공개 테스트 때 카카오톡 로그인 버튼으로 꼭 시험해 봐요. 문제가 나면 테스터에게 ‘카카오계정으로 로그인’(아이디 입력)으로 안내하고 알려 주세요. |
 | 돌아오는 주소가 앱이 아닌 **Chrome 탭**에서 열림 | 로그인은 그 탭에서 끝나요. TWA와 Chrome은 저장 공간을 같이 쓰므로, 앱으로 돌아오면 로그인된 상태로 다시 열려요(이번 버전에서 추가: 앱이 다시 보일 때 로그인 상태를 확인). | 따로 할 일 없음 |
 | 로그인 중 위 주소 표시줄의 **✕**를 누름 | 앱이 닫혀요. 다시 열고 로그인하면 돼요. | 따로 할 일 없음 |
-| `assetlinks.json` 인증 전 | 앱 전체에 주소 표시줄이 계속 보여요. 로그인은 돼요. | 가이드 13번 |
-| 블로그(`djaxodnjs1234.github.io`)도 같은 주소(origin) | 인증은 주소 단위라서, 앱 안에서 블로그로 이동하면 주소 표시줄 없이 보여요. 폰에서 블로그 링크를 누를 때 레인로그 앱으로 열지 묻는 경우가 생길 수 있어요. | 지금은 그대로 둬도 돼요. 나중에 `maesil.dev` 같은 전용 주소로 옮기면 깔끔해져요. |
+| `assetlinks.json` 인증 전 | 앱 전체에 주소 표시줄이 계속 보여요. 로그인은 돼요. | 가이드 13번. 폰에 직접 설치한 APK는 업로드 키로 서명돼서 업로드 키 지문만 있어도 주소 표시줄이 사라져요. |
+| 블로그(`djaxodnjs1234.github.io`)도 같은 주소(origin) | 앱이 여는 링크는 `/lanelog/`로 시작하는 주소만이라 블로그 링크는 앱으로 열리지 않아요. 다만 인증은 주소 단위라 `assetlinks.json`이 블로그 저장소에 있어야 해요. | 따로 할 일 없음 |
 
 ## 비공개 테스트 때 확인 목록
 
