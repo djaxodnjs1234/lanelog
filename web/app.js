@@ -1,6 +1,7 @@
 // 레인로그 화면 — 모바일(안드로이드) 우선
 import * as S from './store.js';
 import * as Cloud from './cloud.js';
+import * as Share from './share.js';
 import { createAuth, parseRedirect, linkErrorMessage, AuthError, AUTH_KEY, PROVIDERS } from './auth.js';
 import { SUPABASE_URL, SUPABASE_KEY, KAKAO_CHANNEL_URL, SUPPORT_EMAIL, DEVELOPER, DEVELOPERS } from './config.js';
 
@@ -35,6 +36,7 @@ const storage = (() => {
 
 // 예전 GitHub 동기화 설정(토큰 포함)은 더 이상 쓰지 않으므로 기기에서 지운다
 for (const k of ['lanelog:sync', 'lanelog:last-sync']) storage.removeItem(k);
+storage.removeItem('lanelog:chart'); // 예전 거리 그래프의 주별·월별 선택 (그래프를 요일별로 바꾸면서 뺐다)
 
 // ---------- 서버 연결 (개발할 때만 이 기기 설정으로 바꿀 수 있다) ----------
 const cloud = (() => {
@@ -130,6 +132,7 @@ const ICONS = {
   down: 'M7 7l10 10M17 9v8H9',
   chat: 'M12 4c4.97 0 9 3.13 9 7s-4.03 7-9 7c-.8 0-1.57-.08-2.3-.23L5 20l1-3.6C4.15 15.1 3 13.17 3 11c0-3.87 4.03-7 9-7z',
   mail: 'M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM3.5 6.5 12 13l8.5-6.5',
+  share: 'M18 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 22a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM8.6 13.5l6.8 4M15.4 6.5l-6.8 4',
 };
 const icon = (name, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name] || ICONS.wave}"/></svg>`;
 const BRAND_MARK = '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 12.5q3-3.5 6 0t6 0 6 0 6 0M4 20.5q3-3.5 6 0t6 0 6 0 6 0"/></svg>';
@@ -144,7 +147,10 @@ const supportLinks = () => [
   SUPPORT_EMAIL && { href: supportMailto(), icon: 'mail', label: '이메일로 문의', short: '이메일 문의', sub: SUPPORT_EMAIL },
 ].filter(Boolean);
 
-const pill = status => `<span class="pill ${S.STATUS_TONE[status] || 'gray'}">${esc(status)}</span>`;
+// 저장 값은 그대로 두고 화면에서만 짧게 부른다 (통증·불편함을 적은 기록 = '통증')
+const STATUS_LABEL = { '확인 필요': '통증' };
+const statusLabel = status => STATUS_LABEL[status] || status;
+const pill = status => `<span class="pill ${S.STATUS_TONE[status] || 'gray'}">${esc(statusLabel(status))}</span>`;
 const chipRadio = (name, value, label, checked) =>
   `<label class="chip-opt"><input type="radio" name="${name}" value="${esc(value)}"${checked ? ' checked' : ''}><span>${esc(label)}</span></label>`;
 const chipCheck = (name, value, label, checked) =>
@@ -246,7 +252,7 @@ const TABS = [
   ['week', 'calendar', '주간'],
   ['settings', 'settings', '설정'],
 ];
-const TITLES = { home: '', records: '연습 기록', week: '주간 복기', settings: '설정' };
+const TITLES = { home: '', records: '연습 기록', week: '주간 기록', settings: '설정' };
 
 function renderShell() {
   $('#nav').innerHTML =
@@ -309,7 +315,7 @@ function renderLanding() {
     <div class="landing-grid">
       <section class="hero">
         <h1>수영 끝나고 1분,<br>한 레인씩 쌓이는 기록</h1>
-        <p class="hero-sub">거리와 물속에서 느낀 점을 남기고, 주말엔 한 주를 돌아보며 다음 주 연습을 정해요.</p>
+        <p class="hero-sub">거리와 물속에서 느낀 점을 남기면, 요일별·월별 그래프로 한눈에 보여 드려요.</p>
         <div class="login-buttons">${loginButtons()}</div>
         ${local ? `<div class="notice">${icon('phone')}<p>이 기기에 기록 <b>${local}개</b>가 있어요. 로그인하면 계정에 함께 저장돼요.</p></div>` : ''}
         <button type="button" class="btn tonal lg block tour-btn" data-action="tour">${icon('play')}가입 전에 둘러보기</button>
@@ -320,7 +326,7 @@ function renderLanding() {
     <section class="features" aria-label="레인로그로 할 수 있는 것">
       ${[
         ['clock', '수영 끝나고 1분 기록', '영법별 거리와 시간은 버튼으로, 평소 루틴은 한 번에 채워요. 오늘 어땠는지는 메모 한 줄이면 돼요.'],
-        ['calendar', '주간 복기', '지난주와 거리·횟수를 비교하고, 다음 주에 집중할 연습을 정하면 홈 화면에 띄워 줘요.'],
+        ['calendar', '요일별·월별 기록', '월요일부터 일요일까지 하루하루 거리를 그래프로 보고, 한 달 기록도 한눈에 모아 봐요. 예쁜 이미지로 인스타·카톡에 공유해요.'],
         ['cloud', '휴대폰과 PC 어디서나', '같은 계정으로 로그인하면 기록이 자동으로 맞춰져요. 수영장에서 인터넷이 안 돼도 기록돼요.'],
       ].map(([ic, t, d]) => `<div class="feature"><span class="soft-icon">${icon(ic)}</span><div><strong>${t}</strong><p>${d}</p></div></div>`).join('')}
     </section>
@@ -332,14 +338,14 @@ function renderLanding() {
   </div>`;
 }
 
-/** 소개 화면의 미리보기: 예시 기록으로 홈 화면 카드 두 개를 그린다 */
+/** 소개 화면의 미리보기: 예시 기록으로 홈 화면 카드 두 개를 그린다 (이번 주, 최근 기록) */
 function previewHTML() {
   const real = state;
   state = demoState();
   try {
     const ws = S.startOfWeek(S.today());
     const a = totals(S.sessionsInWeek(state, ws)), b = totals(S.sessionsInWeek(state, S.addDays(ws, -7)));
-    return `<div class="preview-frame"><div class="preview-screen">${weekCard(ws, a, b)}${focusCard(ws)}</div></div>`;
+    return `<div class="preview-frame"><div class="preview-screen">${weekCard(ws, a, b)}${recentCard()}</div></div>`;
   } finally {
     state = real;
   }
@@ -374,7 +380,6 @@ async function login(provider, btn) {
 }
 
 // ---------- 홈 ----------
-// ---------- 홈 ----------
 
 function viewHome() {
   const t = S.today(), ws = S.startOfWeek(t);
@@ -388,7 +393,7 @@ function viewHome() {
     out.push(`<button class="card draft-card" data-action="resume-draft">${icon('edit')}<span class="grow"><strong>작성 중인 기록이 있어요</strong><small>${S.longDate(draft.values.date)} · 이어서 쓰기</small></span>${icon('chevron')}</button>`);
   }
   if (!state.sessions.length) { out.push(welcomeCard()); return out.join(''); }
-  out.push(todayCard(t), weekCard(ws, a, b), focusCard(ws), recentCard());
+  out.push(todayCard(t), weekCard(ws, a, b), recentCard());
   return out.join('');
 }
 
@@ -423,7 +428,7 @@ function todayCard(t) {
 
 function weekCard(ws, a, b) {
   return `<a class="card week-card" href="#/week" data-tab="week" data-offset="0">
-    <div class="card-head"><span class="eyebrow">이번 주 · ${S.shortDate(ws)}–${S.shortDate(S.addDays(ws, 6))}</span><span class="text-link">주간 복기${icon('chevron')}</span></div>
+    <div class="card-head"><span class="eyebrow">이번 주 · ${S.shortDate(ws)}–${S.shortDate(S.addDays(ws, 6))}</span><span class="text-link">주간 기록${icon('chevron')}</span></div>
     <div class="hero-number"><b>${num(a.distance)}</b><small>m</small></div>
     <div class="delta">${b.count ? compareLine(a.distance, b.distance, 'm', { ongoing: true }) : '지난주 기록 없음'}</div>
     <div class="mini-stats"><span><b>${a.count}</b>회 연습</span><span><b>${num(a.minutes)}</b>분</span><span><b>${num(a.laps)}</b>바퀴</span></div>
@@ -447,17 +452,9 @@ function dayBars(ws) {
   return `<div class="bars days" role="img" aria-label="요일별 거리">${days.map(x => `<div class="bar-col${x.d === t ? ' is-today' : ''}"><div class="bar-track">${stackBar(x.tot, max)}${x.planned && !x.tot.distance ? '<i class="plan-dot"></i>' : ''}</div><span class="bar-label">${S.WEEKDAY_NAMES[x.i]}</span></div>`).join('')}</div>`;
 }
 
-function focusCard(ws) {
-  const items = (state.reviews[S.addDays(ws, -7)]?.focus || []).filter(f => f.title || f.memo);
-  const body = items.length
-    ? `<div class="focus-list">${items.map((f, i) => `<div class="focus-item"><span class="focus-num">${i + 1}</span><div class="grow"><strong>${esc(focusText(f))}</strong></div></div>`).join('')}</div>`
-    : `<p class="muted small">지난주 복기에서 이번 주에 집중할 연습을 정해 두면, 수영 가기 전에 여기서 바로 확인할 수 있어요.</p><button class="btn tonal small" data-action="go-week" data-offset="-1">지난주 복기하기</button>`;
-  return `<section class="card focus-card"><div class="card-head"><h3>${icon('target')}이번 주 집중 연습</h3>${items.length ? `<button class="text-link" data-action="go-week" data-offset="-1">바꾸기</button>` : ''}</div>${body}</section>`;
-}
-
 const strokeSummary = s => S.STROKES.filter(x => s.strokes[x.key]).map(x => `${x.name} ${num(s.strokes[x.key])}m`).join(' · ');
 
-// 상태는 날짜(연습 예정)와 통증 기록(확인 필요)으로만 정해진다. 예전 버전의 '복습 필요'·'진행 중'은 표시하지 않는다.
+// 상태는 날짜(연습 예정)와 통증 기록(확인 필요, 화면에는 '통증')으로만 정해진다. 예전 버전의 '복습 필요'·'진행 중'은 표시하지 않는다.
 const AUTO_PILLS = ['연습 예정', '확인 필요'];
 function recordRow(s) {
   const title = s.tags.length ? s.tags.join(' · ') : strokeSummary(s) || '수영 연습';
@@ -492,7 +489,7 @@ function viewRecords() {
   return `<div class="records-top">
       <div class="search-field">${icon('search')}<input id="search" type="search" enterkeyhint="search" autocomplete="off" placeholder="메모 검색" value="${esc(search)}" aria-label="기록 검색"></div>
       <div class="chip-scroll" role="toolbar" aria-label="기록 필터">
-        ${['', '연습 예정', '확인 필요'].map(st => `<button class="chip${filterStatus === st ? ' on' : ''}" data-filter-status="${st}" aria-pressed="${filterStatus === st}">${st || '전체'}</button>`).join('')}
+        ${['', '연습 예정', '확인 필요'].map(st => `<button class="chip${filterStatus === st ? ' on' : ''}" data-filter-status="${st}" aria-pressed="${filterStatus === st}">${st ? statusLabel(st) : '전체'}</button>`).join('')}
       </div>
     </div>
     <div id="records-results">${recordsResults()}</div>`;
@@ -538,16 +535,11 @@ function weekName(offset) {
 }
 
 function viewWeek() {
-  const ws = currentWeekStart(), we = S.addDays(ws, 6), t = S.today();
+  const ws = currentWeekStart(), we = S.addDays(ws, 6);
   const list = S.sessionsInWeek(state, ws);
   const a = totals(list), b = totals(S.sessionsInWeek(state, S.addDays(ws, -7)));
-  const r = S.normalizeReview(state.reviews[ws]);
   const rel = weekName(weekOffset);
-  const days = Array.from({ length: 7 }, (_, i) => {
-    const d = S.addDays(ws, i), ss = list.filter(s => s.date === d), tt = totals(ss);
-    const cls = [d === t && 'is-today', tt.distance && 'has', ss.length && !tt.count && 'planned'].filter(Boolean).join(' ');
-    return `<button class="day ${cls}" data-day="${d}" aria-label="${S.longDate(d)} ${ss.length ? `${num(tt.distance)}m` : '기록 없음, 새 기록'}"><span>${S.WEEKDAY_NAMES[i]}</span><b>${Number(d.slice(8))}</b><small>${tt.distance ? num(tt.distance) : ss.length ? '예정' : '+'}</small></button>`;
-  }).join('');
+  const m = monthOfWeek(ws);
   const ongoing = weekOffset >= 0;
   const stat = (label, key, unit) => `<div class="stat"><span class="stat-label">${label}</span><span class="stat-value"><b>${num(a[key])}</b><small>${unit}</small></span>${b.count
     ? `${compareMeter(a[key], b[key])}<span class="stat-delta">${compareLine(a[key], b[key], unit, { ongoing })}</span>`
@@ -559,38 +551,32 @@ function viewWeek() {
       <button class="icon-btn" data-action="week-next" aria-label="다음 주">${icon('chevron')}</button>
     </div>
     ${weekOffset !== 0 ? `<button class="btn text small back-today" data-action="week-today">${icon('calendar')}이번 주로 돌아가기</button>` : ''}
-    <div class="day-strip">${days}</div>
-    ${distanceChart(ws)}
+    ${weekChart(ws, a)}
+    <button type="button" class="btn tonal block month-btn" data-action="month-records" data-month="${m}">${icon('calendar')}${monthLabel(m)} 기록 한눈에 보기</button>
     <section class="card stats-grid">${stat('거리', 'distance', 'm')}${stat('연습', 'count', '회')}${stat('시간', 'minutes', '분')}${stat(`바퀴 · ${lapLength()}m`, 'laps', '바퀴')}</section>
     ${list.length ? `<section class="card list-card"><div class="card-head"><h3>${icon('book')}${rel} 기록</h3></div><div class="record-list">${list.map(recordRow).join('')}</div></section>` : ''}
-    ${reviewForm(ws, r, list)}
-    ${focusForm(ws, r)}
     ${strokeCard(a)}`;
 }
 
-function reviewForm(ws, r, list) {
-  const notes = list.filter(s => S.isPerformed(s) && (s.memo || s.difficulty || s.symptoms));
-  return `<form id="review-form" class="card form-card" data-week="${ws}" autocomplete="off">
-    <div class="card-head"><h3>${icon('note')}한 주 돌아보기</h3><span class="save-hint" aria-live="polite">자동 저장</span></div>
-    ${notes.length ? `<div class="ref-box"><span class="ref-title">이 주 기록에 남긴 메모</span>${notes.map(s => `<button type="button" class="ref-item" data-detail="${esc(s.id)}"><b>${S.shortDate(s.date)}</b><span class="grow">${esc(s.memo || s.difficulty || '(통증·불편함 기록)')}</span>${s.symptoms ? pill('확인 필요') : ''}</button>`).join('')}</div>` : ''}
-    <label class="field"><span class="label">지난주와 달라진 점</span><textarea class="input" name="changes" rows="3" maxlength="3000" placeholder="예: 3스트로크 호흡이 조금 편해졌어요">${esc(r.changes)}</textarea></label>
-    <label class="field"><span class="label">어려웠던 점 · 다음에 기억할 점</span><textarea class="input" name="summary" rows="3" maxlength="3000" placeholder="예: 50m 후반에 호흡이 급해졌어요">${esc(r.summary)}</textarea></label>
-    <label class="switch-row"><input type="checkbox" name="done"${r.done ? ' checked' : ''}><span class="switch" aria-hidden="true"></span><span>이 주 복기를 마쳤어요</span></label>
-  </form>`;
+/** 날짜 하나의 기록 합계 (완료한 연습만 거리로 센다) */
+function dayInfo(d) {
+  const list = state.sessions.filter(s => s.date === d);
+  return { date: d, t: totals(list), planned: list.some(s => !S.isPerformed(s)) };
 }
 
-function focusForm(ws, r) {
-  const nw = S.addDays(ws, 7);
-  return `<form id="focus-form" class="card form-card" data-week="${ws}" autocomplete="off">
-    <div class="card-head"><h3>${icon('target')}다음 주 집중 연습</h3><span class="save-hint" aria-live="polite">자동 저장</span></div>
-    <p class="muted small">${S.shortDate(nw)}–${S.shortDate(S.addDays(nw, 6))}에 집중할 연습을 1–2개만 정해 보세요. 그 주 홈 화면에 보여요.</p>
-    ${[0, 1].map(i => {
-      const f = r.focus[i];
-      return `<div class="focus-edit"><span class="focus-num">${i + 1}</span><div class="grow">
-        <textarea class="input title-input" name="title-${i}" rows="2" maxlength="300" data-example="${i}" placeholder="${focusExample(i)}" aria-label="집중 연습 ${i + 1}${i ? ' (선택)' : ''}">${esc(focusText(f))}</textarea>
-      </div></div>`;
-    }).join('')}
-  </form>`;
+/** 주간: 월요일부터 일요일까지 요일별 거리. 막대를 누르면 그날 기록을 보거나 새로 남긴다 */
+function weekChart(ws, a) {
+  const t = S.today();
+  const days = Array.from({ length: 7 }, (_, i) => dayInfo(S.addDays(ws, i)));
+  const max = Math.max(250, ...days.map(x => x.t.distance));
+  return `<section class="card chart-card week-chart"><div class="card-head"><h3>${icon('wave')}요일별 거리</h3>
+      <button type="button" class="btn tonal small" data-action="share-week"${a.count ? '' : ' disabled'}>${icon('share')}공유</button></div>
+    <div class="bars week-bars">${days.map((x, i) => `<button type="button" class="bar-col${x.date === t ? ' is-today' : ''}" data-day="${x.date}" style="--i:${i}" aria-label="${S.longDate(x.date)}, ${x.t.distance ? `${num(x.t.distance)}m` : x.planned ? '연습 예정' : '기록 없음, 새 기록'}">
+      <span class="bar-value">${x.t.distance ? num(x.t.distance) : x.planned ? '예정' : ''}</span>
+      <span class="bar-track">${stackBar(x.t, max)}${x.planned && !x.t.distance ? '<i class="plan-dot"></i>' : ''}</span>
+      <span class="bar-label">${S.WEEKDAY_NAMES[i]}</span><span class="bar-date">${Number(x.date.slice(8))}</span></button>`).join('')}</div>
+    ${a.distance ? `<ul class="legend compact">${S.STROKES.filter(s => a[s.key]).map(s => `<li><i class="dot ${s.key}"></i>${s.name}</li>`).join('')}</ul>` : '<p class="hint chart-hint">요일을 누르면 그날 기록을 남길 수 있어요.</p>'}
+  </section>`;
 }
 
 function strokeCard(a) {
@@ -601,36 +587,116 @@ function strokeCard(a) {
   </section>`;
 }
 
-// ---------- 거리 그래프 (주별·월별)와 달력 ----------
-// 한 주는 월요일부터 일요일까지. 주말까지 채운 뒤 일요일에 돌아보고, 월요일에 새 주를 시작한다.
-// 두 달에 걸친 주는 목요일이 있는 달로 센다 (ISO 주와 같은 기준).
+// ---------- 월별 기록과 달력 ----------
+// 한 주는 월요일부터 일요일까지. 두 달에 걸친 주는 목요일이 있는 달로 센다 (ISO 주와 같은 기준).
 const monthOfWeek = ws => S.addDays(ws, 3).slice(0, 7);
 const addMonths = (m, n) => new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5, 7)) - 1 + n, 1)).toISOString().slice(0, 7);
 const monthLabel = m => `${Number(m.slice(5, 7))}월`;
 const monthTotals = m => totals(state.sessions.filter(s => s.date.startsWith(m)));
-const durText = min => (min >= 60 ? `${Math.floor(min / 60)}시간${min % 60 ? ` ${min % 60}분` : ''}` : `${num(min)}분`);
+const durText = Share.durText;
 const weekOffsetOf = w => Math.round((Date.parse(`${w}T12:00:00Z`) - Date.parse(`${S.startOfWeek(S.today())}T12:00:00Z`)) / (7 * 864e5));
-let chartMode = storage.getItem('lanelog:chart') === 'month' ? 'month' : 'week';
 
-function distanceChart(ws) {
-  const month = chartMode === 'month';
-  const cols = month
-    ? Array.from({ length: 6 }, (_, i) => {
-      const m = addMonths(monthOfWeek(ws), i - 5);
-      return { key: m, label: monthLabel(m), t: monthTotals(m), attrs: `data-action="open-calendar" data-month="${m}"`, aria: `${m.slice(0, 4)}년 ${monthLabel(m)} 달력 보기` };
-    })
-    : Array.from({ length: 6 }, (_, i) => {
-      const w = S.addDays(ws, (i - 5) * 7);
-      return { key: w, label: S.shortDate(w), t: totals(S.sessionsInWeek(state, w)), attrs: `data-action="pick-week" data-week="${w}"`, aria: `${S.shortDate(w)} 주 보기` };
-    });
-  const max = Math.max(month ? 1000 : 250, ...cols.map(x => x.t.distance));
-  const sel = cols[5];
-  return `<section class="card chart-card"><div class="card-head"><h3>${icon('wave')}${month ? '최근 6개월 거리' : '최근 6주 거리'}</h3>
-      <div class="seg-toggle" role="group" aria-label="거리 보기 단위">${[['week', '주별'], ['month', '월별']].map(([k, l]) => `<button type="button" class="${chartMode === k ? 'on' : ''}" data-action="chart-mode" data-mode="${k}" aria-pressed="${chartMode === k}">${l}</button>`).join('')}</div></div>
-    ${month ? `<p class="chart-sum">${monthLabel(sel.key)} <b>${dist(sel.t.distance)}</b> · ${num(sel.t.count)}회 · ${durText(sel.t.minutes)}</p>` : ''}
-    <div class="bars weeks">${cols.map(x => `<button type="button" class="bar-col${x === sel ? ' is-today' : ''}" ${x.attrs} aria-label="${x.aria}, ${num(x.t.distance)}m"><span class="bar-value">${x.t.distance ? dist(x.t.distance) : ''}</span><span class="bar-track">${stackBar(x.t, max)}</span><span class="bar-label">${x.label}</span></button>`).join('')}</div>
-    <ul class="legend compact">${S.STROKES.map(s => `<li><i class="dot ${s.key}"></i>${s.name}</li>`).join('')}</ul>
-  </section>`;
+/** 그 달 1일부터 말일까지 날짜별 합계 */
+function monthDays(m) {
+  const last = Number(S.addDays(`${addMonths(m, 1)}-01`, -1).slice(8));
+  return Array.from({ length: last }, (_, i) => dayInfo(`${m}-${String(i + 1).padStart(2, '0')}`));
+}
+
+const monthShareButton = m => `<button type="button" class="btn primary block lg" id="month-share" data-action="share-month" data-month="${m}"${monthTotals(m).count ? '' : ' disabled'}>${icon('share')}이미지로 공유하기</button>`;
+
+function openMonth(m) {
+  openSheet('month', `<div class="sheet-wrap">
+    <header class="sheet-bar"><button type="button" class="icon-btn" data-action="close-sheet" aria-label="닫기">${icon('close')}</button><h2>월별 기록</h2><span class="bar-spacer"></span></header>
+    <div class="sheet-body" id="month-body">${monthBody(m)}</div>
+    <footer class="sheet-footer">${monthShareButton(m)}</footer></div>`, { full: true });
+}
+
+/** 월별 기록 시트 안에서 다른 달로 넘긴다 (날짜 막대가 처음부터 다시 펼쳐진다) */
+function showMonth(m) {
+  const body = $('#month-body');
+  if (!body) { openMonth(m); return; }
+  body.innerHTML = monthBody(m);
+  body.scrollTo(0, 0);
+  $('#month-share').outerHTML = monthShareButton(m);
+}
+
+/** 한 달 기록: 합계와 1일부터 말일까지 날짜별 거리 막대. 막대는 위에서부터 차례로 펼쳐진다 */
+function monthBody(m) {
+  const t = S.today(), thisMonth = t.slice(0, 7);
+  const days = monthDays(m), mt = monthTotals(m);
+  const swum = days.filter(x => x.t.count).length;
+  const max = Math.max(250, ...days.map(x => x.t.distance));
+  const head = `<div class="cal-head month-nav"><button type="button" class="icon-btn" data-action="month-nav" data-month="${addMonths(m, -1)}" aria-label="이전 달">${icon('left')}</button>
+      <strong>${m.slice(0, 4)}년 ${monthLabel(m)}</strong>
+      <button type="button" class="icon-btn" data-action="month-nav" data-month="${addMonths(m, 1)}" aria-label="다음 달">${icon('chevron')}</button></div>
+    ${m !== thisMonth ? `<button type="button" class="btn text small month-today" data-action="month-nav" data-month="${thisMonth}">${icon('calendar')}이번 달 보기</button>` : ''}`;
+  if (!mt.count && !days.some(x => x.planned)) return `${head}<div class="empty">${icon('calendar')}<p>${monthLabel(m)}에는 아직 기록이 없어요.</p></div>`;
+  const rows = days.map((x, i) => {
+    const wd = S.weekday(x.date);
+    const cls = ['mday', x.t.distance && 'has', x.date === t && 'is-today', x.date > t && 'future', wd === 0 && i && 'week-start', wd === 5 && 'sat', wd === 6 && 'sun'].filter(Boolean).join(' ');
+    const bar = x.t.distance
+      ? `<span class="mday-bar" style="width:${Math.max(3, (x.t.distance / max) * 100).toFixed(1)}%">${S.STROKES.filter(s => x.t[s.key]).map(s => `<span class="seg ${s.key}" style="flex:${x.t[s.key]}"></span>`).join('')}</span>`
+      : x.planned ? '<span class="mday-plan">예정</span>' : '';
+    return `<li class="${cls}" style="--i:${i}"><span class="mday-date"><b>${i + 1}</b><small>${S.WEEKDAY_NAMES[wd]}</small></span><span class="mday-track">${bar}</span><span class="mday-value">${x.t.distance ? dist(x.t.distance) : ''}</span></li>`;
+  }).join('');
+  return `${head}
+    <div class="month-hero"><div class="hero-number"><b>${num(mt.distance)}</b><small>m</small></div>
+      <div class="mini-stats"><span><b>${swum}</b>일 수영</span><span><b>${mt.count}</b>회</span>${mt.minutes ? `<span><b>${durText(mt.minutes)}</b></span>` : ''}<span><b>${num(mt.laps)}</b>바퀴</span></div></div>
+    <ol class="month-days" aria-label="${monthLabel(m)} 날짜별 거리">${rows}</ol>
+    ${mt.distance ? `<ul class="legend compact month-legend">${S.STROKES.filter(s => mt[s.key]).map(s => `<li><i class="dot ${s.key}"></i>${s.name} <b>${num(mt[s.key])}m</b></li>`).join('')}</ul>` : ''}`;
+}
+
+// ---------- 이미지로 공유 (인스타그램, 카카오톡, 블로그) ----------
+// 기록을 그림으로 그려 미리 보여 주고, 휴대폰의 공유 창으로 보낸다. 공유 창이 없는 브라우저에서는 이미지를 저장한다.
+let shareImage = null; // { blob, name, url }
+const shareFile = () => new File([shareImage.blob], shareImage.name, { type: 'image/png' });
+
+async function openShare(kind, key) {
+  let blob;
+  try {
+    const canvas = kind === 'week'
+      ? Share.weekCanvas({ start: key, days: Array.from({ length: 7 }, (_, i) => dayInfo(S.addDays(key, i))), total: totals(S.sessionsInWeek(state, key)) })
+      : Share.monthCanvas({ month: key, days: monthDays(key), total: monthTotals(key) });
+    blob = await Share.toBlob(canvas);
+  } catch {
+    snack('이미지를 만들지 못했어요. 다시 시도해 주세요.');
+    return;
+  }
+  if (shareImage) URL.revokeObjectURL(shareImage.url);
+  shareImage = { blob, name: kind === 'week' ? `lanelog-week-${key}.png` : `lanelog-month-${key}.png`, url: URL.createObjectURL(blob) };
+  let canShare = false;
+  try { canShare = !!navigator.canShare?.({ files: [shareFile()] }); } catch { /* 공유 창 없음 */ }
+  const fromMonth = kind === 'month';
+  const close = `<button type="button" class="icon-btn" data-action="close-sheet" aria-label="닫기">${icon('close')}</button>`;
+  const what = kind === 'week' ? `${S.shortDate(key)}–${S.shortDate(S.addDays(key, 6))} 한 주` : `${key.slice(0, 4)}년 ${monthLabel(key)}`;
+  openSheet('share', `<div class="sheet-wrap">
+    <header class="sheet-bar">${fromMonth ? `<button type="button" class="icon-btn" data-action="month-records" data-month="${key}" aria-label="월별 기록으로 돌아가기">${icon('left')}</button>` : close}<h2>이미지로 공유</h2>${fromMonth ? close : '<span class="bar-spacer"></span>'}</header>
+    <div class="sheet-body share-body">
+      <img class="share-preview" src="${shareImage.url}" width="1080" height="1350" alt="${what} 수영 기록 이미지">
+      <p class="hint center">${canShare ? '인스타그램, 카카오톡, 블로그 등 올릴 앱을 골라 주세요.' : '이미지를 저장한 뒤 인스타그램, 카카오톡, 블로그에 올려 주세요.'}</p>
+    </div>
+    <footer class="sheet-footer"><div class="btn-row">${canShare ? `<button type="button" class="btn primary lg" data-action="share-go">${icon('share')}공유하기</button>` : ''}<button type="button" class="btn ${canShare ? 'tonal' : 'primary'} lg" data-action="share-save">${icon('download')}이미지 저장</button></div></footer>
+  </div>`);
+}
+
+async function shareNow() {
+  if (!shareImage) return;
+  try {
+    await navigator.share({ files: [shareFile()] });
+  } catch (e) {
+    if (e?.name !== 'AbortError') saveShareImage('공유 창을 열지 못해서 이미지로 저장했어요.');
+  }
+}
+
+function saveShareImage(message = '이미지를 저장했어요. 갤러리나 다운로드 폴더에서 찾을 수 있어요.') {
+  if (!shareImage) return;
+  const a = document.createElement('a');
+  a.href = shareImage.url;
+  a.download = shareImage.name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  snack(message);
 }
 
 function openCalendar(month) {
@@ -999,19 +1065,18 @@ function openEditor(base, { isNew } = {}) {
     s = { ...base, ...draft.values, id: isNew ? draft.id : base.id };
     restored = true;
   }
-  // 예전 기록의 어려웠던 점·호흡·발차기는 메모에 합쳐서 보여 주고, 저장하면 메모 하나로 정리한다
+  // 예전 기록의 어려웠던 점·호흡·발차기·다음에 해볼 점은 메모에 합쳐서 보여 주고, 저장하면 메모 하나로 정리한다
   let merged = restored && draft.merged === true;
   if (!restored && legacyNotes(s)) {
     s = { ...s, memo: [s.memo, legacyNotes(s)].filter(Boolean).join('\n') };
     merged = true;
   }
-  const t = S.today(), y = S.addDays(t, -1), rt = routineTotal();
+  const t = S.today(), rt = routineTotal();
   const html = `<form id="session-form" class="sheet-form" data-id="${esc(s.id)}" data-new="${isNew ? 1 : 0}" data-merged="${merged ? 1 : 0}" novalidate>
     <header class="sheet-bar"><button type="button" class="icon-btn" data-action="close-sheet" aria-label="닫기">${icon('close')}</button><h2>${isNew ? '연습 기록하기' : '기록 수정'}</h2><span class="bar-spacer"></span></header>
     <div class="sheet-body">
       <section class="group">
-        <div class="date-row"><label class="sr-only" for="f-date">날짜</label><input class="input date-input" id="f-date" type="date" name="date" value="${s.date}" required>
-          <button type="button" class="chip${s.date === t ? ' on' : ''}" data-date-quick="0">오늘</button><button type="button" class="chip${s.date === y ? ' on' : ''}" data-date-quick="-1">어제</button></div>
+        <div class="date-row"><label class="sr-only" for="f-date">날짜</label><input class="input date-input" id="f-date" type="date" name="date" value="${s.date}" required></div>
         <p class="hint" id="plan-hint"${s.date > t ? '' : ' hidden'}>앞으로의 날짜는 ‘연습 예정’으로 저장돼요. 다녀와서 완료로 바꿔 주세요.</p>
       </section>
       <section class="group distance">
@@ -1031,7 +1096,7 @@ function openEditor(base, { isNew } = {}) {
       </section>
       ${symptomsAllowed() ? `<details class="group symptoms"${s.symptoms ? ' open' : ''}><summary>${icon('info')}통증이나 불편함이 있었나요?</summary>
         <textarea class="input" name="symptoms" rows="3" maxlength="2000" placeholder="느낀 그대로 적어 주세요. 없으면 비워 두세요." aria-label="통증이나 불편함">${esc(s.symptoms)}</textarea>
-        <p class="hint">적어 두면 ‘확인 필요’로 표시돼요. 통증이 계속되면 무리하지 말고 전문가와 상담하세요.</p></details>` : ''}
+        <p class="hint">적어 두면 기록에 ‘통증’으로 표시돼요. 통증이 계속되면 무리하지 말고 전문가와 상담하세요.</p></details>` : ''}
       <p class="form-error" id="form-error" role="alert"></p>
     </div>
     <footer class="sheet-footer"><button type="submit" class="btn primary block lg">${icon('check')}${isNew ? '기록 저장' : '수정 저장'}</button></footer>
@@ -1043,18 +1108,8 @@ function openEditor(base, { isNew } = {}) {
   }
 }
 
-const legacyNotes = s => [['어려웠던 점', s.difficulty], ['호흡', s.breath], ['발차기', s.kick]].filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`).join('\n');
+const legacyNotes = s => [['어려웠던 점', s.difficulty], ['호흡', s.breath], ['발차기', s.kick], ['다음에 해볼 점', s.reflection]].filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`).join('\n');
 const lapsText = total => (total ? ` · ${num(S.laps(total, lapLength()))}바퀴` : '');
-// 다음 주 집중 연습: 예전 기록의 메모는 제목 뒤에 붙여 한 칸으로 보여 준다
-const focusText = f => [f.title, f.memo.replace(/\s*\n\s*/g, ' ')].filter(Boolean).join(' · ');
-const FOCUS_EXAMPLES = ['2바퀴 연속으로 가기', '몸에 힘 빼고 가기', '평영 발차기 4바퀴', '플립턴 연습하기', '양쪽 호흡으로 25m 가기'];
-let exampleTick = 0;
-const focusExample = i => `예: ${FOCUS_EXAMPLES[(exampleTick + i * 2) % FOCUS_EXAMPLES.length]}`;
-// 비어 있는 칸의 예시를 3초마다 바꿔 보여 준다 (입력 중인 칸은 그대로)
-setInterval(() => {
-  exampleTick += 1;
-  for (const el of $$('textarea[data-example]')) if (!el.value && el !== document.activeElement) el.placeholder = focusExample(Number(el.dataset.example));
-}, 3000);
 const routineLabel = () => `${icon('repeat')}평소 루틴 ${dist(routineTotal())}${state.settings.routine.minutes ? ` · ${state.settings.routine.minutes}분` : ''}`;
 
 function readSessionForm(f) {
@@ -1081,9 +1136,7 @@ function recalcTotal(f) {
 }
 
 function syncDateUI(f) {
-  const d = f.elements.date.value, t = S.today();
-  $('#plan-hint', f).hidden = !(d > t);
-  $$('[data-date-quick]', f).forEach(b => b.classList.toggle('on', d === S.addDays(t, Number(b.dataset.dateQuick))));
+  $('#plan-hint', f).hidden = !(f.elements.date.value > S.today());
 }
 
 function validateSession(v) {
@@ -1105,7 +1158,7 @@ function submitSession(f) {
   const isNew = f.dataset.new === '1';
   const now = Date.now();
   const planned = v.date > S.today();
-  const legacy = f.dataset.merged === '1' ? { difficulty: '', breath: '', kick: '' } : {}; // 메모로 합쳤으니 비운다
+  const legacy = f.dataset.merged === '1' ? { difficulty: '', breath: '', kick: '', reflection: '' } : {}; // 메모로 합쳤으니 비운다
   commit(next => {
     const i = next.sessions.findIndex(x => x.id === v.id);
     const prev = i >= 0 ? next.sessions[i] : { ...S.newSession(v.date, now), id: v.id };
@@ -1131,7 +1184,7 @@ function openDetail(id) {
   if (!s) return;
   const sink = s.sink !== '미확인' ? S.SINK_LEVELS.find(x => x.value === s.sink)?.label : '';
   // 메모 말고는 예전 기록에만 있는 항목이다 (기록 화면에서는 뺐다)
-  const rows = [['메모', s.memo], ['어려웠던 점', s.difficulty], ['호흡', s.breath], ['신경 쓴 부분', s.tags.join(' · ')], ['다리 가라앉음', sink], ['발차기', s.kick]].filter(([, v]) => v);
+  const rows = [['메모', s.memo], ['어려웠던 점', s.difficulty], ['호흡', s.breath], ['신경 쓴 부분', s.tags.join(' · ')], ['다리 가라앉음', sink], ['발차기', s.kick], ['다음에 해볼 점', s.reflection]].filter(([, v]) => v);
   const html = `<div class="sheet-wrap">
     <header class="sheet-bar"><button type="button" class="icon-btn" data-action="close-sheet" aria-label="닫기">${icon('close')}</button><h2>${S.longDate(s.date)}</h2><button type="button" class="icon-btn" data-action="edit-session" data-id="${esc(s.id)}" aria-label="기록 수정">${icon('edit')}</button></header>
     <div class="sheet-body">
@@ -1139,10 +1192,6 @@ function openDetail(id) {
       <div class="detail-stats"><div><small>거리</small><b>${num(s.total)}<small>m</small></b></div><div><small>시간</small><b>${s.minutes}<small>분</small></b></div><div><small>바퀴</small><b>${num(S.laps(s.total, lapLength()))}<small>바퀴</small></b></div><div><small>난이도</small><b>${s.rpe}<small>/10</small></b></div></div>
       ${s.total ? `<div class="hbar">${S.STROKES.filter(x => s.strokes[x.key]).map(x => `<span class="seg ${x.key}" style="flex:${s.strokes[x.key]}"></span>`).join('')}</div><ul class="legend compact">${S.STROKES.filter(x => s.strokes[x.key]).map(x => `<li><i class="dot ${x.key}"></i>${x.name} <b>${num(s.strokes[x.key])}m</b></li>`).join('')}</ul>` : ''}
       ${rows.length ? `<dl class="detail-list">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>` : `<p class="muted small detail-empty">물속에서 느낀 점은 아직 없어요. <button type="button" class="link" data-action="edit-session" data-id="${esc(s.id)}">추가하기</button></p>`}
-      <form id="reflect-form" class="reflect" data-id="${esc(s.id)}" autocomplete="off">
-        <label class="field"><span class="label">${icon('flag')}다음에 다시 해볼 점</span><textarea class="input" name="reflection" rows="3" maxlength="5000" placeholder="이 연습에서 가져갈 것을 적어 두세요.">${esc(s.reflection)}</textarea></label>
-        <p class="save-hint" aria-live="polite">자동 저장</p>
-      </form>
       ${s.status === '연습 예정' && s.date <= S.today() ? `<button type="button" class="btn tonal block" data-action="complete-plan" data-id="${esc(s.id)}">${icon('check')}연습 완료로 바꾸기</button>` : ''}
       <button type="button" class="btn text danger block" data-action="delete-session" data-id="${esc(s.id)}">${icon('trash')}기록 삭제</button>
     </div></div>`;
@@ -1160,7 +1209,7 @@ function deleteSession(id) {
   });
 }
 
-// ---------- 자동 저장 (주간 복기, 집중 연습, 설정, 상세의 복기) ----------
+// ---------- 자동 저장 (설정) ----------
 
 const autosaveTimers = new Map();
 function queueAutosave(form) {
@@ -1180,25 +1229,7 @@ function saveForm(form) {
   autosaveTimers.delete(form);
   const d = new FormData(form);
   const now = Date.now();
-  if (form.id === 'review-form') {
-    const week = form.dataset.week;
-    commit(next => {
-      const r = S.normalizeReview(next.reviews[week]);
-      r.changes = text(d.get('changes'));
-      r.summary = text(d.get('summary'));
-      r.done = d.has('done');
-      r.updatedAt = now;
-      next.reviews[week] = r;
-    }, { render: false });
-  } else if (form.id === 'focus-form') {
-    const week = form.dataset.week;
-    commit(next => {
-      const r = S.normalizeReview(next.reviews[week]);
-      r.focus = [0, 1].map(i => ({ title: text(d.get(`title-${i}`)), memo: '', status: '연습 예정' }));
-      r.updatedAt = now;
-      next.reviews[week] = r;
-    }, { render: false });
-  } else if (form.id === 'settings-form') {
+  if (form.id === 'settings-form') {
     commit(next => {
       next.settings = {
         name: text(d.get('name')),
@@ -1208,15 +1239,6 @@ function saveForm(form) {
         updatedAt: now,
       };
     }, { render: false });
-  } else if (form.id === 'reflect-form') {
-    const id = form.dataset.id;
-    commit(next => {
-      const s = next.sessions.find(x => x.id === id);
-      if (!s) return;
-      s.reflection = text(d.get('reflection'));
-      s.updatedAt = now;
-    }, { render: false });
-    mainStale = true;
   }
   setSaveHint(form, demoBackup ? '예시 · 저장 안 됨' : '저장됨');
 }
@@ -1406,7 +1428,7 @@ function openConsent() {
             <p>동의하지 않을 수 있지만, 그러면 레인로그를 이용할 수 없어요.</p>`, './privacy.html')}
         ${item('health', '선택', '통증·불편함 기록(건강 정보) 저장 동의', `<dl class="consent-table">
             <dt>수집 항목</dt><dd>기록할 때 직접 적은 통증·불편함 메모</dd>
-            <dt>이용 목적</dt><dd>기록 보관과 ‘확인 필요’ 표시</dd>
+            <dt>이용 목적</dt><dd>기록 보관과 ‘통증’ 표시</dd>
             <dt>보유 기간</dt><dd>동의를 철회하거나 탈퇴할 때 즉시 삭제</dd></dl>
             <p>동의하지 않아도 다른 기능은 모두 쓸 수 있어요. 이 칸만 보이지 않아요. 설정에서 언제든 바꿀 수 있어요.</p>`, './privacy.html#health')}
       </div>
@@ -1528,7 +1550,7 @@ function demoState() {
     return { ...S.newSession(date, now - (14 - offset) * 3600000), strokes, total, reps: Math.round(total / 25), minutes, status: date > t ? '연습 예정' : '완료', memo, ...extra };
   };
   const sessions = [
-    // 최근 6주 거리 그래프가 비어 보이지 않도록 몇 주 전부터 조금씩 늘어나는 기록
+    // 월별 기록과 지난주 비교가 비어 보이지 않도록 몇 주 전부터 조금씩 늘어나는 기록
     mk(-33, 150, 0, 0, 40, '킥판 잡고 발차기 위주. 25m 가는 데도 숨이 차요.'),
     mk(-30, 150, 25, 0, 40, ''),
     mk(-26, 200, 25, 0, 45, '음파 호흡 연습. 물속에서 코로 내쉬는 게 아직 어색해요.'),
@@ -1541,7 +1563,7 @@ function demoState() {
     mk(-7, 250, 0, 0, 45, '레인이 붐벼서 자유형만. 후반 50m에서 호흡 간격이 짧아졌어요.'),
     mk(-5, 300, 50, 0, 50, '킥판 잡고 발차기 4바퀴. 무릎이 많이 굽혀졌어요.', { rpe: 6 }),
     mk(-3, 250, 50, 25, 50, '팔 동작과 발차기 리듬을 맞추기 어려웠어요.', { rpe: 7 }),
-    mk(0, 300, 50, 0, 50, '3스트로크 호흡으로 처음 25m를 끝까지! 물속에서 코로 천천히 내쉬는 게 핵심', { rpe: 6, reflection: '다음엔 50m 도전' }),
+    mk(0, 300, 50, 0, 50, '3스트로크 호흡으로 처음 25m를 끝까지! 물속에서 코로 천천히 내쉬는 게 핵심. 다음엔 50m 도전', { rpe: 6 }),
     mk(2, 300, 50, 0, 50, ''),
   ].filter(s => s.date <= S.addDays(t, 3));
   const prev = S.addDays(ws, -7);
@@ -1588,11 +1610,11 @@ async function endDemo() {
 
 const TOUR_STEPS = [
   { view: 'home', target: '.week-card', title: '이번 주 한눈에', body: '이번 주에 몇 번, 몇 m 수영했는지 바로 보여요. 막대는 요일별 거리예요.' },
-  { view: 'home', target: '.focus-card', title: '이번 주 집중 연습', body: '주말 복기에서 정한 연습 포인트가 여기 떠요. 수영 가기 전에 한 번 보고 가세요.' },
   { view: 'home', target: () => (isWide() ? '.nav .nav-cta' : '#fab'), title: '수영 끝나고 1분 기록', body: '이 버튼을 누르면 바로 기록을 시작해요.' },
   { editor: true, target: '#session-form .group.distance', title: '거리와 시간은 버튼으로', body: '영법별로 25m씩 더하고 빼요. ‘평소 루틴’을 누르면 거리와 시간이 한 번에 채워지고, 몇 바퀴인지는 자동으로 세요. 지금 값을 평소 루틴으로 저장할 수도 있어요.' },
-  { editor: true, target: '#session-form .group.feel .field', title: '메모 한 줄', body: '잘된 점, 어려웠던 점, 다음에 해 볼 것을 한 줄만 적어도 충분해요. 주간 복기 때 다시 보여 줘요.' },
-  { view: 'week', offset: -1, target: '#focus-form', title: '주말엔 한 주 돌아보기', body: '지난주와 비교해 달라진 점을 적고, 다음 주에 집중할 연습을 1–2개 정해요. 여기서 정한 연습이 홈에 떠요.' },
+  { editor: true, target: '#session-form .group.feel .field', title: '메모 한 줄', body: '잘된 점, 어려웠던 점, 다음에 해 볼 것을 한 줄만 적어도 충분해요. 나중에 기록에서 다시 볼 수 있어요.' },
+  { view: 'week', offset: 0, target: '.week-chart', title: '요일별 거리', body: '월요일부터 일요일까지 하루하루 거리를 막대로 보여 줘요. ‘공유’를 누르면 예쁜 이미지로 인스타그램, 카카오톡, 블로그에 올릴 수 있어요.' },
+  { view: 'week', offset: 0, target: '.month-btn', title: '한 달 기록 한눈에', body: '누르면 그 달 기록이 날짜별로 좌르륵 펼쳐져요. 다른 달로 넘겨 보고, 이미지로 공유할 수도 있어요.' },
   { view: 'records', target: '.records-top', title: '지난 기록 찾기', body: '‘호흡’, ‘킥판’처럼 검색하거나 연습 예정·통증 기록만 모아 볼 수 있어요.' },
   { view: 'home', final: true, title: '이제 직접 눌러 보세요',
     body: () => (session ? '예시 기록이라 마음껏 눌러 봐도 저장되지 않아요. 다 보셨으면 내 기록으로 돌아가세요.' : '예시 기록이라 마음껏 눌러 봐도 저장되지 않아요. 마음에 들면 카카오나 Google 계정으로 바로 시작하세요.') },
@@ -1783,15 +1805,6 @@ document.addEventListener('click', async e => {
     return;
   }
 
-  const quick = e.target.closest('[data-date-quick]');
-  if (quick) {
-    const f = quick.closest('form');
-    f.elements.date.value = S.addDays(S.today(), Number(quick.dataset.dateQuick));
-    f.elements.date.dispatchEvent(new Event('input', { bubbles: true }));
-    return;
-  }
-
-
   const fs = e.target.closest('[data-filter-status]');
   if (fs) { filterStatus = fs.dataset.filterStatus; setFilterChips(); return; }
 
@@ -1851,21 +1864,18 @@ document.addEventListener('click', async e => {
       el.hidden = true;
       break;
     }
-    case 'go-week': weekOffset = Number(el.dataset.offset || 0); if (view === 'week') render(); else goTab('week'); break;
     case 'week-prev': weekOffset -= 1; render(); break;
     case 'week-next': weekOffset += 1; render(); break;
     case 'week-today': weekOffset = 0; render(); break;
     case 'week-calendar': openCalendar(monthOfWeek(currentWeekStart())); break;
-    case 'open-calendar': openCalendar(el.dataset.month); break;
     case 'cal-month': { const body = $('#cal-body'); if (body) body.innerHTML = calendarBody(el.dataset.month); break; }
     case 'pick-week': pickWeek(el.dataset.week); break;
-    case 'chart-mode': {
-      chartMode = el.dataset.mode === 'month' ? 'month' : 'week';
-      storage.setItem('lanelog:chart', chartMode);
-      el.closest('.chart-card').outerHTML = distanceChart(currentWeekStart());
-      $(`.chart-card [data-mode="${chartMode}"]`)?.focus({ preventScroll: true });
-      break;
-    }
+    case 'month-records': openMonth(el.dataset.month); break;
+    case 'month-nav': showMonth(el.dataset.month); break;
+    case 'share-week': openShare('week', currentWeekStart()); break;
+    case 'share-month': openShare('month', el.dataset.month); break;
+    case 'share-go': shareNow(); break;
+    case 'share-save': saveShareImage(); break;
     case 'clear-filter': search = ''; filterStatus = ''; render(); break;
     case 'export': exportBackup(); break;
     case 'tour': startTour(); break;
@@ -1925,7 +1935,7 @@ document.addEventListener('input', e => {
     $('#consent-error').textContent = '';
     return;
   }
-  if (['review-form', 'focus-form', 'settings-form', 'reflect-form'].includes(form.id)) queueAutosave(form);
+  if (form.id === 'settings-form') queueAutosave(form);
 });
 
 document.addEventListener('change', e => {

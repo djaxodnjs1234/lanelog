@@ -148,22 +148,20 @@ try {
   await run(`document.querySelector('#sheet .sheet-body').scrollTop = 0`);
   await shoot(join(dir, '02-record.png'));
 
-  // 3. 주간 복기 (이번 주: 그래프와 지난주 비교)
+  // 3. 주간 기록 (이번 주: 요일별 거리 그래프)
   await freshDemo();
   await click('.nav-item[data-tab="week"]');
   await sleep(300);
-  await scrollToEl('.chart-card', 64);
   await shoot(join(dir, '03-week.png'));
 
-  // 4. 지난주 돌아보기와 다음 주 집중 연습
-  await click('[data-action="week-prev"]');
+  // 4. 한 달 기록 (날짜별 거리)
+  await click('[data-action="month-records"]');
+  await sleep(500);
+  await shoot(join(dir, '04-month.png'));
+  await click('[data-action="close-sheet"]');
   await sleep(300);
-  await scrollToEl('#review-form', 64);
-  await shoot(join(dir, '04-review.png'));
 
   // 5. 달력에서 주 고르기
-  await click('[data-action="week-today"]');
-  await sleep(200);
   await click('[data-action="week-calendar"]');
   await sleep(400);
   await shoot(join(dir, '05-calendar.png'));

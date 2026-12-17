@@ -24,8 +24,8 @@
       "icons": [{ "src": "icons/shortcut-new-96.png", "sizes": "96x96", "type": "image/png" }]
     },
     {
-      "name": "주간 복기",
-      "short_name": "주간 복기",
+      "name": "주간 기록",
+      "short_name": "주간 기록",
       "url": "./#/week",
       "icons": [{ "src": "icons/shortcut-week-96.png", "sizes": "96x96", "type": "image/png" }]
     }
