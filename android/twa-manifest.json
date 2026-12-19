@@ -21,7 +21,7 @@
     "alias": "upload"
   },
   "appVersionName": "1.0.0",
-  "appVersionCode": 1,
+  "appVersionCode": 2,
   "shortcuts": [
     {
       "name": "연습 기록하기",
@@ -30,8 +30,8 @@
       "chosenIconUrl": "https://djaxodnjs1234.github.io/lanelog/icons/shortcut-new-96.png"
     },
     {
-      "name": "주간 복기",
-      "shortName": "주간 복기",
+      "name": "주간 기록",
+      "shortName": "주간 기록",
       "url": "https://djaxodnjs1234.github.io/lanelog/#/week",
       "chosenIconUrl": "https://djaxodnjs1234.github.io/lanelog/icons/shortcut-week-96.png"
     }

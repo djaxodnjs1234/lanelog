@@ -39,7 +39,7 @@ def twaManifest = [
     // - short_name: Shorter string used if |name| is too long.
     // - url: Absolute path of the URL to launch the app with (e.g '/create').
     // - icon: Name of the resource in the drawable folder to use as an icon.
-    shortcuts: [[name:'연습 기록하기', short_name:'기록하기', url:'https://djaxodnjs1234.github.io/lanelog/?new=1', icon:'shortcut_0'],[name:'주간 복기', short_name:'주간 복기', url:'https://djaxodnjs1234.github.io/lanelog/#/week', icon:'shortcut_1']],
+    shortcuts: [[name:'연습 기록하기', short_name:'기록하기', url:'https://djaxodnjs1234.github.io/lanelog/?new=1', icon:'shortcut_0'],[name:'주간 기록', short_name:'주간 기록', url:'https://djaxodnjs1234.github.io/lanelog/#/week', icon:'shortcut_1']],
     // The duration of fade out animation in milliseconds to be played when removing splash screen.
     splashScreenFadeOutDuration: 300,
     generatorApp: 'bubblewrap-cli', // Application that generated the Android Project
@@ -57,7 +57,7 @@ android {
         applicationId "app.maesil.lanelog"
         minSdkVersion 24
         targetSdkVersion 36
-        versionCode 1
+        versionCode 2
         versionName "1.0.0"
 
         // The name for the application
