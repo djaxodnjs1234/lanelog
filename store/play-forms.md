@@ -20,28 +20,20 @@ URL 칸에 `https://djaxodnjs1234.github.io/lanelog/privacy.html`
 
 **‘모든 기능 또는 일부 기능이 제한됨’**을 고르고, 안내를 하나 추가해요.
 
-- 이름: `레인로그 로그인과 둘러보기`
-- 사용자 이름: (심사용 Google 계정 이메일)
-- 비밀번호: (그 계정의 비밀번호)
+- 이름: `LaneLog Play review account`
+- 사용자 이름: (레인로그 Play 심사용 계정 이메일)
+- 비밀번호: (레인로그 Play 심사용 비밀번호)
 - 기타 정보 (그대로 붙여 넣기):
 
 ```
-[Without signing in]
-On the first screen, tap "가입 전에 둘러보기" (Explore before signing up). The app opens with sample swim records and every screen can be used (Home, Records, Weekly review, Settings, the record editor). Nothing is saved in this mode.
+On the welcome screen, scroll to the footer and tap "Google Play review". Enter the review email and password above, then tap "Sign in". If prompted, check the three required consent boxes and tap "동의하고 시작하기" (Agree and start).
 
-[Signing in]
-Tap "Google로 시작하기" (Start with Google) and sign in with the Google account above. On first sign-in, check the three required boxes on the consent screen and tap the button at the bottom. Sign-in uses Kakao or Google only; there is no password in the app.
+Create and save a swim record. In "설정" (Settings), tap "지금 동기화" (Sync now). Sign in again from a separate browser to verify that the record was synced.
 
-[Account deletion]
-Settings > 개인정보 (Privacy) > 회원 탈퇴 (Delete account).
-
-[한국어]
-로그인 없이: 첫 화면의 '가입 전에 둘러보기'를 누르면 예시 기록으로 모든 화면을 확인할 수 있어요(저장되지 않음).
-로그인: 'Google로 시작하기'로 위 테스트 계정에 로그인하고, 처음 로그인할 때 뜨는 약관 동의에서 필수 세 항목에 체크해요.
-탈퇴: 설정 › 개인정보 › 회원 탈퇴
+Account deletion is under Settings > 개인정보 (Privacy) > 회원 탈퇴 (Delete account).
 ```
 
-> **심사용 Google 계정 만들기**: 브랜드 Gmail과 별개로 새 Gmail을 하나 만들어요(예: `maesil.review@gmail.com`). 심사자가 낯선 기기에서 로그인하므로 **2단계 인증은 켜지 않아요.** 개인 정보는 넣지 말고, 출시 뒤에도 지우지 말고 둬요(업데이트 심사 때 다시 써요).
+> 심사 계정은 Supabase Auth 관리자가 `app_metadata.play_review`를 `true`로 지정해 발급해요. 계정 정보는 Play Console에서만 전달해요. 이메일 로그인 제공자를 켜기 전에 `allow_social_and_review_accounts` 마이그레이션을 적용하고 가입 훅을 설정해요.
 
 ## 3. 광고
 

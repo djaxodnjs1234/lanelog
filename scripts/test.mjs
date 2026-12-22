@@ -448,6 +448,31 @@ test('로그인: PKCE로 로그인하고, 만료가 가까우면 토큰을 갱�
   assert.equal(storage.getItem(AUTH_KEY), null);
 });
 
+test('Play 심사용 로그인: 발급된 계정만 세션을 저장한다', async () => {
+  const storage = memStorage();
+  let approved = false;
+  const auth = createAuth({
+    url: 'https://test.supabase.co', key: 'sb_publishable_test', storage,
+    fetchImpl: async (url, opts) => {
+      assert.equal(url, 'https://test.supabase.co/auth/v1/token?grant_type=password');
+      assert.equal(opts.method, 'POST');
+      assert.deepEqual(JSON.parse(opts.body), { email: 'review@example.com', password: 'test password' });
+      return Response.json({
+        access_token: 'at', refresh_token: 'rt',
+        user: { id: 'review-user', app_metadata: { provider: 'email', play_review: approved } },
+      });
+    },
+  });
+  await assert.rejects(auth.signInForReview(' review@example.com ', 'test password'), e => e.code === 'review-account');
+  assert.equal(auth.load(), null);
+  approved = true;
+  const s = await auth.signInForReview(' review@example.com ', 'test password');
+  assert.equal(s.user.id, 'review-user');
+  assert.deepEqual(auth.load(), s);
+  assert.equal(await auth.getAccessToken(), 'at');
+  assert.ok(!storage.getItem(AUTH_KEY).includes('test password'));
+});
+
 test('계정 연결: Google을 붙이고, 목록을 읽고, 끊는다', async () => {
   const srv = fakeAuthServer();
   const storage = memStorage();

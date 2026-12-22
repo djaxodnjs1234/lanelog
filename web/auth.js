@@ -1,5 +1,5 @@
-// 레인로그 로그인: Supabase Auth의 소셜 로그인(카카오·Google)을 PKCE 방식으로 직접 호출한다.
-// 비밀번호는 다루지 않는다. 로그인 상태(토큰)는 이 기기의 브라우저 저장소에만 둔다.
+// 레인로그 로그인: Supabase Auth의 소셜 로그인(카카오·Google)과 Play 심사용 계정.
+// 로그인 상태(토큰)는 이 기기의 브라우저 저장소에만 둔다.
 // 계정 연결: 로그인한 상태에서 다른 로그인 방법(카카오·Google)을 같은 계정에 붙인다 (Supabase의 수동 연결).
 // DOM에 의존하지 않으므로 Node 테스트에서도 그대로 불러온다.
 
@@ -137,6 +137,22 @@ export function createAuth({ url, key, storage, fetchImpl = (...a) => fetch(...a
 
   const withLock = fn => (locks?.request ? locks.request('lanelog-auth', fn) : fn());
 
+  async function signInForReview(email, password) {
+    const res = await request('/auth/v1/token?grant_type=password', {
+      method: 'POST', headers: headers(), body: JSON.stringify({ email: email.trim(), password }),
+    });
+    if (res.status === 429) throw new AuthError('로그인 시도가 많아요. 잠시 뒤 다시 시도해 주세요.', 'rate-limit');
+    if (res.status >= 500) throw new AuthError('로그인 서버에 잠시 문제가 있어요.', 'http');
+    if (!res.ok) throw new AuthError('심사용 이메일과 비밀번호를 확인해 주세요.', 'login');
+    const body = await res.json();
+    if (body.user?.app_metadata?.play_review !== true) {
+      throw new AuthError('Play 심사용으로 발급된 계정을 입력해 주세요.', 'review-account');
+    }
+    const s = toSession(body);
+    save(s);
+    return s;
+  }
+
   async function refresh(staleToken) {
     const cur = load();
     if (!cur) throw new AuthError('로그인이 필요해요.', 'signed-out');
@@ -211,5 +227,5 @@ export function createAuth({ url, key, storage, fetchImpl = (...a) => fetch(...a
     }
   }
 
-  return { load, clear, loginUrl, linkUrl, flow, clearFlow, finishLogin, getAccessToken, identities, unlink, signOut };
+  return { load, clear, loginUrl, linkUrl, flow, clearFlow, finishLogin, signInForReview, getAccessToken, identities, unlink, signOut };
 }

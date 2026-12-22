@@ -8,6 +8,9 @@ import { SUPABASE_URL, SUPABASE_KEY, KAKAO_CHANNEL_URL, SUPPORT_EMAIL, DEVELOPER
 const APP_VERSION = '1.1.0';
 const BUILD = '__BUILD__';
 const isLocalhost = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+const reviewPage = new URLSearchParams(location.search).get('review') === '1';
+const landingPath = location.pathname + (reviewPage ? '?review=1' : '');
+const storagePrefix = reviewPage ? 'review:' : '';
 
 // Play 스토어 앱(TWA)으로 열면 첫 화면의 referrer가 android-app://<패키지 이름> 이다.
 // 로그인하러 다른 사이트에 다녀오면 referrer가 바뀌므로, 이 탭이 열려 있는 동안은 기억해 둔다.
@@ -26,7 +29,11 @@ const storage = (() => {
     const ls = window.localStorage;
     ls.setItem('lanelog:probe', '1');
     ls.removeItem('lanelog:probe');
-    return ls;
+    return {
+      getItem: key => ls.getItem(storagePrefix + key),
+      setItem: (key, value) => ls.setItem(storagePrefix + key, value),
+      removeItem: key => ls.removeItem(storagePrefix + key),
+    };
   } catch {
     storageVolatile = true;
     const m = new Map();
@@ -309,6 +316,7 @@ function demoBanner() {
 // ---------- 소개 화면 (로그인 전) ----------
 
 function renderLanding() {
+  if (reviewPage) { renderReviewLogin(); return; }
   const local = state.sessions.length;
   $('#landing').innerHTML = `<div class="landing">
     <header class="landing-top"><span class="brand"><span class="brand-mark">${BRAND_MARK}</span>레인로그</span></header>
@@ -332,10 +340,45 @@ function renderLanding() {
     </section>
     <footer class="landing-foot">
       <a href="./terms.html">이용약관</a><span aria-hidden="true">·</span><a href="./privacy.html"><b>개인정보처리방침</b></a><span aria-hidden="true">·</span><a href="./delete-account.html">계정 삭제</a>
+      <span aria-hidden="true">·</span><a href="?review=1">Google Play review</a>
       ${supportLinks().length ? `<span class="foot-break" aria-hidden="true"></span><span>문의</span>${supportLinks().map(l => `<a href="${esc(l.href)}"${l.icon === 'chat' ? ' target="_blank" rel="noopener"' : ''}>${l.short}</a>`).join('<span aria-hidden="true">·</span>')}` : ''}
       <p>레인로그 ${APP_VERSION} · made by ${DEVELOPER}<br>개발자 ${DEVELOPERS.join(' · ')}</p>
     </footer>
   </div>`;
+}
+
+function renderReviewLogin() {
+  $('#landing').innerHTML = `<div class="landing">
+    <header class="landing-top"><span class="brand"><span class="brand-mark">${BRAND_MARK}</span>레인로그</span></header>
+    <section class="hero review-login" lang="en">
+      <h1>Google Play review</h1>
+      <form id="review-login" method="post">
+        <label class="field"><span class="label">Review account email</span><input class="input" name="email" type="email" autocomplete="username" required></label>
+        <label class="field"><span class="label">Review account password</span><input class="input" name="password" type="password" autocomplete="current-password" required></label>
+        <p class="form-error" id="review-login-error" role="alert"></p>
+        <div class="field"><button class="btn primary lg block" type="submit">Sign in</button></div>
+      </form>
+      <div class="field"><a class="link" href="./">Back to LaneLog</a></div>
+    </section>
+  </div>`;
+}
+
+async function submitReviewLogin(form) {
+  const button = form.querySelector('button');
+  if (button.disabled) return;
+  const error = $('#review-login-error', form);
+  button.disabled = true;
+  error.textContent = '';
+  try {
+    session = await auth.signInForReview(form.elements.email.value, form.elements.password.value);
+  } catch (e) {
+    error.textContent = e instanceof AuthError ? e.message : 'Sign-in failed. Please try again.';
+    button.disabled = false;
+    return;
+  }
+  enterSignedIn();
+  render();
+  runSync();
 }
 
 /** 소개 화면의 미리보기: 예시 기록으로 홈 화면 카드 두 개를 그린다 (이번 주, 최근 기록) */
@@ -806,14 +849,14 @@ function accountCard() {
   const name = u.name || u.email || '레인로그 회원';
   const [ic, line] = syncLine();
   return `<section class="card account-card" id="account">
-    <div class="account"><span class="avatar" aria-hidden="true">${esc(initial(name))}</span><div class="grow"><strong>${esc(name)}</strong><small>${esc(PROVIDERS[u.provider] || '소셜')} 계정으로 로그인</small></div></div>
+    <div class="account"><span class="avatar" aria-hidden="true">${esc(initial(name))}</span><div class="grow"><strong>${esc(name)}</strong><small>${reviewPage ? 'Google Play 심사용 계정' : `${esc(PROVIDERS[u.provider] || '소셜')} 계정으로 로그인`}</small></div></div>
     <p class="sync-line ${syncState.status}">${ic}<span>${line}</span></p>
     ${syncState.status === 'error' && syncState.message ? `<p class="error-text">${esc(syncState.message)}</p>` : ''}
     <div class="btn-row"><button class="btn tonal" data-action="sync-now">${icon('sync')}지금 동기화</button><button class="btn tonal" data-action="logout">${icon('logout')}로그아웃</button></div>
-    <div class="identity-section"><span class="label">로그인 방법</span>
+    ${reviewPage ? '' : `<div class="identity-section"><span class="label">로그인 방법</span>
       <div id="identity-box" aria-live="polite">${identityRows()}</div>
       <p class="foot-note">카카오와 Google을 둘 다 연결해 두면 어느 쪽으로 로그인해도 같은 기록이 보여요. 휴대폰과 PC에서 같은 계정으로 로그인하면 기록이 자동으로 맞춰져요.</p>
-    </div>
+    </div>`}
   </section>`;
 }
 
@@ -1369,6 +1412,13 @@ function claimLocal(userId) {
   } catch { /* 저장 공간 문제는 다음 저장 때 다시 알린다 */ }
 }
 
+function enterSignedIn() {
+  claimLocal(session.user.id);
+  syncState.lastSyncedAt = cloudMeta?.lastSyncedAt || 0;
+  mode = 'app';
+  view = parseView();
+}
+
 /** 이 기기에서 계정의 흔적(기록 사본, 동기화 상태)을 지운다 */
 function wipeLocal() {
   for (const k of [Cloud.META_KEY, Cloud.OWNER_KEY, DRAFT_KEY, `${S.STORAGE_KEY}:corrupt`]) storage.removeItem(k);
@@ -1388,11 +1438,11 @@ async function goLanding(message = '') {
   mode = 'landing';
   view = 'home';
   weekOffset = 0;
-  history.replaceState(null, '', location.pathname);
+  history.replaceState(null, '', landingPath);
   render();
   window.scrollTo(0, 0);
   if (message) snack(message);
-  refreshProviders();
+  if (!reviewPage) refreshProviders();
 }
 
 function handleExpired() {
@@ -1954,6 +2004,7 @@ document.addEventListener('submit', e => {
   e.preventDefault();
   if (f.id === 'session-form') submitSession(f);
   if (f.id === 'consent-form') submitConsent(f);
+  if (f.id === 'review-login') submitReviewLogin(f);
 });
 
 document.addEventListener('keydown', e => {
@@ -2017,8 +2068,8 @@ window.addEventListener('appinstalled', () => { installPrompt = null; snack('홈
 
 // 다른 탭에서 바뀐 내용 반영
 window.addEventListener('storage', e => {
-  if (e.key === S.STORAGE_KEY && !demoBackup && session) { state = S.loadLocal(storage); softRender(); }
-  if (e.key === AUTH_KEY) {
+  if (e.key === storagePrefix + S.STORAGE_KEY && !demoBackup && session) { state = S.loadLocal(storage); softRender(); }
+  if (e.key === storagePrefix + AUTH_KEY) {
     const s = auth?.load() || null;
     if (!s && session) goLanding('로그아웃했어요.');
     else if (s && !session) location.reload();
@@ -2073,12 +2124,12 @@ function registerServiceWorker() {
 renderShell();
 $('#sync-btn').dataset.action = 'sync-status';
 $('#fab').dataset.action = 'new';
-const redirect = parseRedirect(location.search, location.hash);
+const redirect = reviewPage ? null : parseRedirect(location.search, location.hash);
 const wantsNew = new URLSearchParams(location.search).has('new');
 const authFlow = redirect && auth ? auth.flow() : null;
 const linking = !!(authFlow?.link && session);
 if (redirect || wantsNew || /^#(connect|error|access_token)=/.test(location.hash)) {
-  history.replaceState(null, '', location.pathname + (linking ? '#/settings' : location.hash.startsWith('#/') ? location.hash : ''));
+  history.replaceState(null, '', landingPath + (linking ? '#/settings' : location.hash.startsWith('#/') ? location.hash : ''));
 }
 let bootMessage = '';
 if (redirect?.code && auth) {
@@ -2092,15 +2143,10 @@ if (redirect?.code && auth) {
   auth?.clearFlow();
 }
 
-if (session) {
-  claimLocal(session.user.id);
-  syncState.lastSyncedAt = cloudMeta?.lastSyncedAt || 0;
-  mode = 'app';
-  view = parseView();
-} else mode = 'landing';
+if (session) enterSignedIn();
 render();
 if (bootMessage) snack(bootMessage, { timeout: Math.max(3500, bootMessage.length * 90) });
-if (!session) refreshProviders();
+if (!session && !reviewPage) refreshProviders();
 if (session) {
   if (wantsNew) openEditor(newSessionFor(S.today()), { isNew: true });
   runSync();
