@@ -165,13 +165,13 @@ const chipCheck = (name, value, label, checked) =>
 
 /**
  * 지난주와 비교한 한 줄. 늘면 초록, 줄면 주황.
- * 아직 진행 중인 주(이번 주·다음 주)는 '지난주까지 N 남았어요'로 다음 기록을 권한다.
+ * 아직 진행 중인 주(이번 주·다음 주)는 '지난주만큼 하려면 N 더'로 다음 기록을 권한다.
  */
 function compareLine(cur, prev, unit, { ongoing = false } = {}) {
   const d = Math.round((cur - prev) * 10) / 10;
   if (d > 0) return `<span class="delta-line up">${icon('up')}지난주보다 <b>+${num(d)}${unit}</b></span>`;
   if (d === 0) return '<span class="delta-line even">지난주와 <b>같아요</b></span>';
-  if (ongoing) return `<span class="delta-line down">지난주까지 <b>${num(-d)}${unit}</b> 남았어요</span>`;
+  if (ongoing) return `<span class="delta-line down">지난주만큼 하려면 <b>${num(-d)}${unit}</b> 더</span>`;
   return `<span class="delta-line down">${icon('down')}지난주보다 <b>−${num(-d)}${unit}</b></span>`;
 }
 
@@ -1591,39 +1591,42 @@ async function importBackup(file) {
 
 // ---------- 예시 화면 + 사용법 안내 ----------
 
+// 예시 기록: 실제 수강 기록(처음 100m → 한 달 뒤 1,250m, 자유형·배영·평영·접영을 차례로 배움)을 다듬은 고정된 한 묶음.
+// 날짜는 이번 주 월요일 기준 며칠 전/후로 적어서, 언제 열어도 이번 주·지난주·이번 달이 채워져 보인다.
+// 오늘보다 뒤인 기록은 빼고, 대신 이틀 뒤에 평소 루틴으로 '연습 예정' 하나를 둔다.
+const DEMO_ROUTINE = { free: 300, back: 100, breast: 400, other: 0, minutes: 60 };
+const DEMO_LOG = [
+  // [이번 주 월요일 기준 날짜, [자유형, 배영, 평영, 기타(접영)], 분, 체감 난이도, 메모]
+  [-27, [100, 0, 0, 0], 30, 4, '첫 수업. 자유형 25m 가는 데도 숨이 찼어요. 호흡할 때 고개를 너무 드는 것 같아요.'],
+  [-21, [300, 0, 0, 0], 60, 5, '물속 스타트를 배웠어요. 차렷 자세에서 상체가 잠기면 손을 올리며 내려가기. 시선은 앞을 보다가 다 내려가면 바닥.'],
+  [-19, [400, 100, 0, 0], 30, 5, '배영은 발을 리듬 있게 차고 속도가 있어야 안 가라앉아요. 어깨를 펴고! 스타트를 서둘렀더니 수경에 물이 들어왔어요.'],
+  [-18, [400, 200, 100, 0], 30, 8, '자유형 호흡이 꼬여서 물을 좀 먹었어요. 마지막엔 팔이 안 돌아갈 만큼 힘들었어요. 배영 출발은 양손 모으고 3초 뒤 발차기.'],
+  [-17, [250, 0, 0, 0], 50, 7, ''],
+  [-15, [400, 200, 100, 0], 40, 8, '평영 자세 코칭. 무릎은 내리고 발목은 옆으로 젖히기. 찰 때 무릎과 발목이 일직선.'],
+  [-14, [100, 300, 50, 0], 40, 4, '배영 팔을 어깨로 올리면 얼굴이 가라앉아요. 손끝부터 힘 빼고 편안하게.'],
+  [-8, [75, 300, 100, 0], 50, 8, '배영은 허리를 꺾지 말고 일자로. 평영 팔은 팔꿈치와 손을 일직선으로, 어깨보다 넓게.'],
+  [-6, [250, 175, 650, 150], 80, 6, '접영을 처음 배웠어요! 무릎과 발을 모아 접었다 펴기. 어깨 힘을 빼야 팔이 넘어가요.'],
+  [-5, [0, 0, 300, 0], 30, 4, '평영 시선 연습. 들어갈 때는 바닥, 팔 벌릴 때는 1m 앞. 올라오면서 숨 내쉬기.'],
+  [-3, [450, 25, 575, 0], 50, 6, '두 바퀴만 돌아도 힘들어서 물을 먹게 돼요. 평영은 시선을 1m 앞에 두니 물을 가르는 느낌! 다음엔 세 바퀴 도전.'],
+  [0, [375, 100, 775, 0], 100, 7, '100분 동안 1,250m. 평영 팔 동작을 하나하나 고쳤어요. 숨을 길게 내쉬니 덜 지쳐요.'],
+  [3, [0, 0, 200, 0], 30, 4, '스타트 연습. 머리부터 발까지 일자로 출발하고, 발꿈치로 차면서 발목을 더 돌리기.'],
+];
+
 function demoState() {
   const ws = S.startOfWeek(S.today()), t = S.today(), now = Date.now();
-  const mk = (offset, free, back, breast, minutes, memo, extra = {}) => {
-    const date = S.addDays(ws, offset);
-    const strokes = { free, back, breast, other: 0 };
-    const total = free + back + breast;
-    return { ...S.newSession(date, now - (14 - offset) * 3600000), strokes, total, reps: Math.round(total / 25), minutes, status: date > t ? '연습 예정' : '완료', memo, ...extra };
+  const mk = (date, [free, back, breast, other], minutes, rpe, memo, i) => {
+    const strokes = { free, back, breast, other };
+    const total = free + back + breast + other;
+    return {
+      ...S.newSession(date, now - (DEMO_LOG.length + 1 - i) * 3600000), strokes, total,
+      reps: Math.round(total / S.POOL_LENGTH), minutes, rpe, memo, status: date > t ? '연습 예정' : '완료',
+    };
   };
-  const sessions = [
-    // 월별 기록과 지난주 비교가 비어 보이지 않도록 몇 주 전부터 조금씩 늘어나는 기록
-    mk(-33, 150, 0, 0, 40, '킥판 잡고 발차기 위주. 25m 가는 데도 숨이 차요.'),
-    mk(-30, 150, 25, 0, 40, ''),
-    mk(-26, 200, 25, 0, 45, '음파 호흡 연습. 물속에서 코로 내쉬는 게 아직 어색해요.'),
-    mk(-23, 200, 50, 0, 45, ''),
-    mk(-19, 200, 50, 25, 45, '평영 발차기를 처음 배웠어요.'),
-    mk(-17, 250, 25, 0, 45, ''),
-    mk(-14, 250, 50, 0, 50, '자유형 25m를 두 번 쉬고 완주.'),
-    mk(-12, 200, 50, 0, 45, '처음으로 쉬지 않고 두 바퀴. 호흡할 때 고개가 들려서 다리가 가라앉았어요.'),
-    mk(-10, 250, 50, 25, 50, '배영에서 똑바로 가기가 어려웠어요.', { rpe: 6 }),
-    mk(-7, 250, 0, 0, 45, '레인이 붐벼서 자유형만. 후반 50m에서 호흡 간격이 짧아졌어요.'),
-    mk(-5, 300, 50, 0, 50, '킥판 잡고 발차기 4바퀴. 무릎이 많이 굽혀졌어요.', { rpe: 6 }),
-    mk(-3, 250, 50, 25, 50, '팔 동작과 발차기 리듬을 맞추기 어려웠어요.', { rpe: 7 }),
-    mk(0, 300, 50, 0, 50, '3스트로크 호흡으로 처음 25m를 끝까지! 물속에서 코로 천천히 내쉬는 게 핵심. 다음엔 50m 도전', { rpe: 6 }),
-    mk(2, 300, 50, 0, 50, ''),
-  ].filter(s => s.date <= S.addDays(t, 3));
-  const prev = S.addDays(ws, -7);
-  const review = {
-    ...S.blankReview(), changes: '호흡할 때 고개를 덜 들게 됐어요.', summary: '후반에 호흡이 급해져요. 천천히 내쉬기!',
-    focus: [{ title: '3스트로크 호흡으로 25m 끝까지, 물속에서 코로 길게 내쉬기', memo: '', status: '연습 예정' }, { title: '킥판 발차기 4바퀴, 무릎 덜 굽히기', memo: '', status: '연습 예정' }],
-    assessments: { breath: { value: 'improved', note: '고개가 덜 들림' }, sink: { value: 'unverified', note: '' }, kick: { value: 'same', note: '' } },
-    done: true, updatedAt: now,
-  };
-  return S.normalizeState({ sessions, reviews: { [prev]: review }, deleted: {}, settings: { ...S.defaultSettings(), name: '', routine: { free: 250, back: 50, breast: 0, other: 0, minutes: 50 }, baseline: { free: '200m', back: '50m', breast: '25m' } } });
+  const sessions = DEMO_LOG.map(([offset, d, minutes, rpe, memo], i) => mk(S.addDays(ws, offset), d, minutes, rpe, memo, i))
+    .filter(s => s.date <= t);
+  const r = DEMO_ROUTINE;
+  sessions.push(mk(S.addDays(t, 2), [r.free, r.back, r.breast, r.other], r.minutes, 5, '', DEMO_LOG.length));
+  return S.normalizeState({ sessions, reviews: {}, deleted: {}, settings: { ...S.defaultSettings(), name: '', routine: { ...DEMO_ROUTINE } } });
 }
 
 async function startDemo({ withTour = false } = {}) {
@@ -1665,7 +1668,7 @@ const TOUR_STEPS = [
   { editor: true, target: '#session-form .group.feel .field', title: '메모 한 줄', body: '잘된 점, 어려웠던 점, 다음에 해 볼 것을 한 줄만 적어도 충분해요. 나중에 기록에서 다시 볼 수 있어요.' },
   { view: 'week', offset: 0, target: '.week-chart', title: '요일별 거리', body: '월요일부터 일요일까지 하루하루 거리를 막대로 보여 줘요. ‘공유’를 누르면 예쁜 이미지로 인스타그램, 카카오톡, 블로그에 올릴 수 있어요.' },
   { view: 'week', offset: 0, target: '.month-btn', title: '한 달 기록 한눈에', body: '누르면 그 달 기록이 날짜별로 좌르륵 펼쳐져요. 다른 달로 넘겨 보고, 이미지로 공유할 수도 있어요.' },
-  { view: 'records', target: '.records-top', title: '지난 기록 찾기', body: '‘호흡’, ‘킥판’처럼 검색하거나 연습 예정·통증 기록만 모아 볼 수 있어요.' },
+  { view: 'records', target: '.records-top', title: '지난 기록 찾기', body: '‘호흡’, ‘평영’처럼 검색하거나 연습 예정·통증 기록만 모아 볼 수 있어요.' },
   { view: 'home', final: true, title: '이제 직접 눌러 보세요',
     body: () => (session ? '예시 기록이라 마음껏 눌러 봐도 저장되지 않아요. 다 보셨으면 내 기록으로 돌아가세요.' : '예시 기록이라 마음껏 눌러 봐도 저장되지 않아요. 마음에 들면 카카오나 Google 계정으로 바로 시작하세요.') },
 ];
